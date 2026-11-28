@@ -55,7 +55,7 @@ class ClauseTree:
 REL_ROOT = "ROOT"                   # the tree's top node (the main predicate as the parser identifies it)
 REL_UNATTACHED = "UNATTACHED"       # the grammar left this token (or component) unattached
 KIND_WORD, KIND_NAME = "word", "name"   # a name (proper noun / numeral) is a variable with no meaning point
-SOURCE_PARSER, SOURCE_LEGACY, SOURCE_NONE = "parser", "encoder_v6_legacy", "none"
+SOURCE_PARSER, SOURCE_ENCODER, SOURCE_LEGACY, SOURCE_NONE = "parser", "encoder", "encoder_v6_legacy", "none"
 
 
 @dataclass

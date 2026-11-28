@@ -7,9 +7,8 @@ grammar improvements do not break them. Missing attachments show up as UNATTACHE
 import pytest
 
 from naomi import tree as T
-from naomi.mind import Mind
-from naomi.reader import Reader, normalize
-from naomi.types import REL_UNATTACHED
+from naomi.reader import Reader, SOURCE_ENCODER, normalize
+from naomi.types import REL_ROOT, REL_UNATTACHED
 
 
 @pytest.fixture(scope="module")
@@ -94,15 +93,36 @@ def test_names_and_senses(reader):
     assert eat.senses
 
 
-def test_parser_failure_falls_back_to_legacy_encoder():
+def test_parser_failure_falls_back_to_encoder():
     r = Reader(parser_seconds=0.0001)
     s = "james did n't know what to do and was scared ."
     assert r.read_parser(s) is None
     rr = r.read(s)
-    assert rr.source == "encoder_v6_legacy" and rr.tree.source == "encoder_v6_legacy"
+    assert rr.source == SOURCE_ENCODER and rr.tree.source == SOURCE_ENCODER
     toks, pos = r.tag(normalize(s))
-    assert len(T.token_nodes(rr.tree)) == sum(p != "PUNCT" for p in pos)   # still every token a node
-    assert any(n.rel == REL_UNATTACHED for n in T.token_nodes(rr.tree))
+    nodes = T.token_nodes(rr.tree)
+    assert len(nodes) == sum(p != "PUNCT" for p in pos)   # still every token a node
+    assert all(n.rel != REL_UNATTACHED for n in nodes)    # single-root stage-A tree attaches all tokens
+    assert sum(1 for n in nodes if n.rel == REL_ROOT) == 1
+    assert rr.tree.root.rel == REL_ROOT
+    james = next(n for n in nodes if n.token == "james")
+    assert james.sense is None
+    know = next(n for n in nodes if n.token == "know")
+    assert know.kind == "word" and know.senses and know.sense is None
+    assert all(n.sense is None for n in nodes)
+
+
+def test_read_encoder_direct_and_incompatible_ckpt(tmp_path):
+    r = Reader(use_parser=False)
+    rr = r.read_encoder("the dog saw a cat .")
+    assert rr.source == SOURCE_ENCODER and rr.tree is not None
+    assert rr.tree.source == SOURCE_ENCODER
+    assert all(n.sense is None for n in T.token_nodes(rr.tree))
+    # Explicit incompatible / missing checkpoint fails gracefully to SOURCE_NONE
+    bad = tmp_path / "missing.pt"
+    r_bad = Reader(use_parser=False, encoder_ckpt=str(bad))
+    rr_bad = r_bad.read("the dog saw a cat .")
+    assert rr_bad.source == "none" and rr_bad.tree is None
 
 
 def test_question_is_just_read(reader):
@@ -118,11 +138,3 @@ def test_cache_round_trip(tmp_path):
     b = r2.read("the dog ate the bone .")
     assert b.tree == a.tree
     assert r2._parser is None  # served from cache, parser never loaded
-
-
-def test_mind_teach_and_ask_not_built():
-    m = Mind(reader=Reader(use_encoder=False))
-    counts = m.teach(["the dog ate the bone ."])
-    assert counts["trees"] == 1 and "ate" in m.dump()
-    with pytest.raises(NotImplementedError):
-        m.ask("what did the dog eat ?")

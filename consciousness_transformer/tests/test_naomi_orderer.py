@@ -8,6 +8,7 @@ import torch.nn.functional as F
 
 from naomi import orderer as O
 from naomi.encoder import FeatureBuilder
+from naomi.grammar import derive_order_table, load_grammar
 from naomi.types import REL_ROOT, Node, Tree
 
 POS = {None: 0, "NOUN": 1, "VERB": 2, "DET": 3, "ADJ": 4, "ADV": 5}
@@ -173,3 +174,44 @@ def test_sample_fragment_is_connected_with_gaps():
         sizes.add(len(keep))
     assert len(sizes) > 4
     assert len(O.sample_fragment(parent, rng, size=4)) == 4
+
+
+def test_collate_uses_builder_vectors_without_table_stack():
+    b = builder()
+    t = sort_children(synthetic(random.Random(7), 0))
+    tin = O.tree_in(t, b, RID)
+    batch = O.collate_trees([tin], b, 1)
+    assert b._table is None
+    assert batch["meaning"].shape == (tin.n, len(StubUSVS.axes))
+
+
+def test_orderer_load_raises_on_d_axes_mismatch(tmp_path):
+    net = _net()
+    ckpt_path = tmp_path / "bad_orderer.pt"
+    torch.save({
+        "config": {"d": 32, "rounds": 2, "d_pair": 48, "dropout": 0.0},
+        "state": net.state_dict(),
+        "pos_vocab": POS,
+        "sub_vocab": {"X": 0},
+        "rel_labels": RELS,
+    }, ckpt_path)
+
+    class OtherUSVS:
+        axes = [f"ax{i}" for i in range(12)]
+
+    import pytest
+    with pytest.raises(ValueError, match="d_axes=8 != usvs axes=12"):
+        O.Orderer.load(str(ckpt_path), usvs=OtherUSVS())
+
+
+def test_sort_groups_grammar_tie_helper():
+    det = mk("", "DESCRIPTION", "DET")
+    det.token_index = 0
+    noun = mk("", REL_ROOT, "NOUN", [det])
+    noun.token_index = 1
+    tin = O.tree_in(Tree("", noun), builder(), RID, seed=0)
+    s = np.zeros(len(tin.pa), dtype=np.float32)
+    table = derive_order_table(load_grammar())
+    go = O.sort_groups_by_scores(tin, s, table=table)
+    ordered = [tin.nodes[i].pos for i in O.emit(tin, go)]
+    assert ordered == ["DET", "NOUN"]

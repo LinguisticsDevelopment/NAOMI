@@ -31,7 +31,7 @@ sys.path.insert(0, str(ROOT / "src"))
 from naomi.reader import _PUNCT_POS, Reader, normalize  # noqa: E402
 from naomi.score import score_coverage  # noqa: E402
 from naomi.tree import tree_to_dict  # noqa: E402
-from nsm_ct.corpus import CORPUS_MAX_PARSE_SECONDS, iter_sentences  # noqa: E402
+from nsm_ct.corpus_text import CORPUS_MAX_PARSE_SECONDS, iter_sentences  # noqa: E402
 
 CORPUS_GLOB = str(ROOT / "data" / "corpus" / "real_gutenberg_*.txt")
 MANIFEST = ROOT / "runs" / "k12_fairytaleqa_manifest.jsonl"

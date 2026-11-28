@@ -90,7 +90,8 @@ def tree_in(tree: Tree, builder: FeatureBuilder, rel_ids: Dict[str, int], seed: 
         idx[id(n)] = len(ns)
         ns.append(n)
         parent.append(-1 if p is None else idx[id(p)])
-    infos = [TokenInfo(n.token, n.pos, list(n.subtypes), n.kind, list(n.senses), n.lemma) for n in ns]
+    infos = [TokenInfo(n.token, n.pos, list(n.subtypes), n.kind,
+                       list(n.senses) if n.senses else ([n.sense] if n.sense else []), n.lemma) for n in ns]
     virtual = [n.token_index is None for n in ns]
     tp = [(-1 if n.token_index is None else n.token_index) for n in ns]
     return make_tree_in(infos, [n.rel for n in ns], parent, builder, rel_ids, tp, virtual, ns, seed)
@@ -132,11 +133,12 @@ def sample_fragment(parent: Sequence[int], rng: random.Random, size: Optional[in
 
 
 # ----------------------------------------------------------------------------- batching
-def collate_trees(tins: Sequence[TreeIn], table: np.ndarray, n_sub: int) -> dict:
+def collate_trees(tins: Sequence[TreeIn], table, n_sub: int) -> dict:
     N = sum(t.n for t in tins)
     pos = np.concatenate([t.feats.pos for t in tins])
     name = np.concatenate([t.feats.name for t in tins])
     meaning = np.concatenate([t.feats.meaning for t in tins])
+    meaning_vec = table.vectors(meaning) if isinstance(table, FeatureBuilder) else table[meaning]
     rel = np.concatenate([t.rel for t in tins])
     subs = np.zeros((N, max(n_sub, 1)), dtype=np.float32)
     parent, pa, pb, ph = [], [], [], []
@@ -148,7 +150,7 @@ def collate_trees(tins: Sequence[TreeIn], table: np.ndarray, n_sub: int) -> dict
         pa.append(t.pa + o), pb.append(t.pb + o), ph.append(t.ph + o)
         o += t.n
     return {"pos": torch.from_numpy(pos), "subs": torch.from_numpy(subs),
-            "meaning": torch.from_numpy(table[meaning]), "name": torch.from_numpy(name),
+            "meaning": torch.from_numpy(meaning_vec), "name": torch.from_numpy(name),
             "rel": torch.from_numpy(rel), "parent": torch.from_numpy(np.concatenate(parent)),
             "pa": torch.from_numpy(np.concatenate(pa)), "pb": torch.from_numpy(np.concatenate(pb)),
             "ph": torch.from_numpy(np.concatenate(ph))}
@@ -219,8 +221,25 @@ def emit(tin: TreeIn, group_order: Dict[int, List[int]]) -> List[int]:
     return out
 
 
-def sort_groups_by_scores(tin: TreeIn, s: np.ndarray) -> Dict[int, List[int]]:
-    """Deterministic: wins (number of items the item is scored before), ties by total score, then token string."""
+def grammar_side(table, head_pos: str, dep_pos: str, rel: str) -> int:
+    """Return -1 if grammar licenses (head, rel, dep) strictly before head, +1 if after, 0 if unknown/both."""
+    if table is None:
+        return 0
+    hcat = table.tag_to_cat.get(head_pos, head_pos)
+    dcat = table.tag_to_cat.get(dep_pos, dep_pos)
+    entries = table.find(rel, hcat, dcat, allow_extra=True)
+    if not entries:
+        return 0
+    sides = {e.side for e in entries}
+    if sides == {"before"}:
+        return -1
+    if sides == {"after"}:
+        return 1
+    return 0
+
+
+def sort_groups_by_scores(tin: TreeIn, s: np.ndarray, table=None) -> Dict[int, List[int]]:
+    """Deterministic: wins (number of items the item is scored before), ties by total score, optional grammar side, then token string."""
     res = {}
     for h, items, off in tin.groups:
         k = len(items)
@@ -230,7 +249,15 @@ def sort_groups_by_scores(tin: TreeIn, s: np.ndarray) -> Dict[int, List[int]]:
         S = S - S.T
         wins = (S > 0).sum(1)
         tot = np.round(S.sum(1), 4)
-        order = sorted(range(k), key=lambda j: (-int(wins[j]), -float(tot[j]), tin.tokens[items[j]]))
+        if table is not None and tin.nodes is not None:
+            hpos = tin.nodes[h].pos
+
+            def _gside(idx: int) -> int:
+                return 0 if idx == h else grammar_side(table, hpos, tin.nodes[idx].pos, tin.nodes[idx].rel)
+
+            order = sorted(range(k), key=lambda j: (-int(wins[j]), -float(tot[j]), _gside(items[j]), tin.tokens[items[j]]))
+        else:
+            order = sorted(range(k), key=lambda j: (-int(wins[j]), -float(tot[j]), tin.tokens[items[j]]))
         res[h] = [items[j] for j in order]
     return res
 
@@ -377,23 +404,34 @@ class LookupBaseline:
         return res
 
 
+def checkpoint_d_axes(ck: dict) -> Optional[int]:
+    """Return the USVS axis count expected by a saved OrdererNet checkpoint, if present."""
+    w = ck.get("state", {}).get("mean.weight")
+    return int(w.shape[1]) if isinstance(w, torch.Tensor) and w.ndim == 2 else None
+
+
 # ----------------------------------------------------------------------------- the orderer (inference)
 class Orderer:
-    def __init__(self, net: OrdererNet, builder: FeatureBuilder, rel_labels: List[str], config: dict):
+    def __init__(self, net: OrdererNet, builder: FeatureBuilder, rel_labels: List[str], config: dict, table=None):
         self.net, self.builder, self.rel_labels, self.config = net.eval(), builder, rel_labels, config
         self.rel_ids = {r: i for i, r in enumerate(rel_labels)}
         self.n_sub = len(builder.sub_vocab)
+        self.table = table
 
     @classmethod
-    def load(cls, path: str, usvs=None) -> "Orderer":
+    def load(cls, path: str, usvs=None, table=None) -> "Orderer":
         ck = torch.load(path, map_location="cpu", weights_only=False)
         if usvs is None:
             from .reader import _sense_space
             usvs = _sense_space()
+        d_ck = checkpoint_d_axes(ck)
+        if d_ck is not None and d_ck != len(usvs.axes):
+            raise ValueError(f"checkpoint d_axes={d_ck} != usvs axes={len(usvs.axes)}")
         net = OrdererNet(len(ck["pos_vocab"]), len(ck["sub_vocab"]), len(ck["rel_labels"]), len(usvs.axes),
                          **ck["config"])
         net.load_state_dict(ck["state"])
-        return cls(net, FeatureBuilder(usvs, ck["pos_vocab"], ck["sub_vocab"], 0), ck["rel_labels"], ck["config"])
+        return cls(net, FeatureBuilder(usvs, ck["pos_vocab"], ck["sub_vocab"], 0), ck["rel_labels"], ck["config"],
+                   table=table)
 
     @torch.no_grad()
     def scores(self, tins: Sequence[TreeIn], chunk: int = 4000) -> List[np.ndarray]:
@@ -401,7 +439,7 @@ class Orderer:
         for t in list(tins) + [None]:
             if t is None or (cur and n + t.n > chunk):
                 if cur:
-                    s = self.net(collate_trees(cur, self.builder.table, self.n_sub)).numpy()
+                    s = self.net(collate_trees(cur, self.builder, self.n_sub)).numpy()
                     o = 0
                     for c in cur:
                         k = len(c.pa)
@@ -413,17 +451,18 @@ class Orderer:
                 n += t.n
         return out
 
-    def group_orders(self, tins: Sequence[TreeIn]) -> List[Dict[int, List[int]]]:
-        return [sort_groups_by_scores(t, s) for t, s in zip(tins, self.scores(tins))]
+    def group_orders(self, tins: Sequence[TreeIn], table=None) -> List[Dict[int, List[int]]]:
+        tb = self.table if table is None else table
+        return [sort_groups_by_scores(t, s, table=tb) for t, s in zip(tins, self.scores(tins))]
 
-    def order_inputs(self, tins: Sequence[TreeIn]) -> List[List[int]]:
-        return [emit(t, g) for t, g in zip(tins, self.group_orders(tins))]
+    def order_inputs(self, tins: Sequence[TreeIn], table=None) -> List[List[int]]:
+        return [emit(t, g) for t, g in zip(tins, self.group_orders(tins, table=table))]
 
-    def order_tree(self, tree: Tree, seed: int = 0) -> List[Node]:
+    def order_tree(self, tree: Tree, seed: int = 0, table=None) -> List[Node]:
         """The tree's real nodes in the predicted word order."""
         t = tree_in(tree, self.builder, self.rel_ids, seed)
-        return [t.nodes[i] for i in self.order_inputs([t])[0]]
+        return [t.nodes[i] for i in self.order_inputs([t], table=table)[0]]
 
-    def order_trees(self, trees: Sequence[Tree], seed: int = 0) -> List[List[Node]]:
+    def order_trees(self, trees: Sequence[Tree], seed: int = 0, table=None) -> List[List[Node]]:
         ts = [tree_in(tr, self.builder, self.rel_ids, seed) for tr in trees]
-        return [[t.nodes[i] for i in o] for t, o in zip(ts, self.order_inputs(ts))]
+        return [[t.nodes[i] for i in o] for t, o in zip(ts, self.order_inputs(ts, table=table))]

@@ -6,15 +6,14 @@ import re
 from pathlib import Path
 
 PKG = Path(__file__).resolve().parents[1] / "src" / "naomi"
-# decoder.py is being replaced by a later job and is not part of this contract.
-SKIP_FILES = {"decoder.py"}
+SKIP_FILES: set[str] = set()
 ALLOWED = {
     # internal structure tags / dict keys / dataclass field names
     "word", "name", "parser", "none", "fail", "nodes", "edges", "roots", "tree", "sentence", "source",
     "diagnostics", "root", "rel", "token", "lemma", "pos", "kind", "senses", "sense", "label", "subtypes",
     "children", "index", "type", "parent", "parent_token", "size", "count", "current", "short_term",
     "long_term", "fact", "layer", "provenance", "handle", "sense_rules", "reader", "trees", "by_layer",
-    "node_kinds", "sentences", "token_index",
+    "node_kinds", "sentences", "token_index", "score",
     # diagnostic kinds
     "reversed_edge", "extra_edge", "multiple_components", "unattached_component", "unattached_token",
     "graph_token_mismatch",
@@ -26,14 +25,15 @@ ALLOWED = {
     "first_candidate",
     # file / library vocabulary: wordnet corpus + resource names, checkpoint and data layout, cache keys
     "runs", "arms", "data", "usvs", "ascii", "model", "model_state", "pos_vocab", "role_vocab", "d_axes",
+    "form_dense", "form_signature",
     "hash_buckets", "d_model", "cpu", "torch", "clauses", "roles", "predicate", "relation", "text",
     "sense_candidates", "token_sense_candidates", "tokens", "sentence_index", "policy", "en", "utf",
     # cache-key prefixes and the signal module's timer name
     "tp", "tl", "setitimer",
     # naomi.encoder: tree source tag and checkpoint dict keys (non-linguistic identifiers)
     "encoder", "config", "state", "sub_vocab", "rel_labels", "subs", "meaning", "hashed", "lengths", "node", "stable",
-    # naomi.orderer / naomi.referee: result-dict keys, batch keys, side tags read from the grammar table, artifact paths
-    'accept', 'after', 'all', 'attested_count', 'attested_count_pos_only', 'attested_reason', 'before', 'by_band', 'changed', 'classes', 'columns', 'decoded_equals_original_order', 'decoded_text', 'dep', 'dep_classes', 'dep_pos', 'dep_token', 'exact_order', 'grammar_reason', 'head', 'head_classes', 'head_pos', 'head_token', 'heads', 'heads_fully_right', 'infos', 'kendall_distance', 'kept_same_head', 'kept_same_head_and_relation', 'licensed_attested', 'licensed_grammar', 'links', 'min_count', 'n_links', 'n_unattested', 'n_unlicensed_grammar', 'naomi_encoder', 'naomi_orderer', 'no_punctuation', 'order_kendall_distance', 'overall', 'pa', 'pairwise_acc', 'parser_agreement', 'parser_head', 'parser_links', 'parser_rel', 'pb', 'ph', 'proposal_head', 'proposal_rel', 'proposal_root', 'reason', 'reasons', 'roundtrip', 'row', 'rows', 'shape', 'share_kept', 'share_kept_head_only', 'side', 'sv', 'with_final_punctuation',
+    # naomi.orderer / naomi.referee / naomi.grammar: result-dict keys, batch keys, grammar JSON schema keys
+    'accept', 'after', 'all', 'anchor', 'attested_count', 'attested_count_pos_only', 'attested_reason', 'before', 'by_band', 'changed', 'classes', 'columns', 'connections', 'decoded_equals_original_order', 'decoded_text', 'dep', 'dep_classes', 'dep_pos', 'dep_token', 'exact_order', 'from', 'grammar_reason', 'grammars', 'head', 'head_classes', 'head_pos', 'head_token', 'heads', 'heads_fully_right', 'infos', 'kendall_distance', 'kept_same_head', 'kept_same_head_and_relation', 'licensed_attested', 'licensed_grammar', 'links', 'min_count', 'n_links', 'n_unattested', 'n_unlicensed_grammar', 'naomi_encoder', 'naomi_orderer', 'no_punctuation', 'order', 'order_kendall_distance', 'overall', 'pa', 'pairwise_acc', 'parser_agreement', 'parser_head', 'parser_links', 'parser_rel', 'pattern', 'pb', 'ph', 'proposal_head', 'proposal_rel', 'proposal_root', 'quantum_parser', 'reason', 'reasons', 'result', 'roundtrip', 'row', 'rows', 'rulesets', 'shape', 'share_kept', 'share_kept_head_only', 'side', 'subcategories', 'sv', 'to', 'with_final_punctuation',
     # naomi.treebank: conversion-table schema keys (the table is data, these are only its field names), result counters,
     # alignment status tags, split names and supervision-source tags; no word of any language
     'accepted', 'base_url', 'bring_up_conj_if_conjunct_has_marker', 'bring_up_rels', 'cc_rel', 'conj_rel', 'coord_lift', 'coordinator_must_follow_first_conjunct', 'copula_swap', 'cycle_dropped', 'default_label', 'dep_feat', 'dep_upos', 'dev', 'drop_punct', 'feats', 'fetch', 'files', 'head_not_node', 'head_upos', 'id', 'kids', 'marker_rel', 'move_conj_if_conjunct_has_rel', 'move_to_copula_rels', 'no_link', 'ok', 'ok_masked', 'op_order', 'ops', 'orig', 'par', 'phrase_head_swap', 'preconj_rel', 'pseudo_asyndeton', 'pseudo_item', 'pseudo_rel', 'root_conflict', 'root_label', 'root_rel', 'rule', 'rules', 'sent_id', 'stream', 'test', 'train', 'treebank', 'ud', 'unknown', 'upos',

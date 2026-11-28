@@ -184,3 +184,73 @@ def test_tiny_overfit_and_tree_roundtrip():
     t2 = tree_from_json(tree_to_json(prop.tree))
     assert compact(t2) == compact(prop.tree) and t2.source == prop.tree.source
     assert tree_to_json(t2) == tree_to_json(prop.tree)
+
+
+class StubFormUSVS(StubUSVS):
+    def form_dense(self, sid, subtypes=()):
+        v = self.sense_dense(sid)
+        if v is None:
+            return None
+        if subtypes:
+            v = v.copy()
+            v[(sum(map(ord, "".join(subtypes))) + 1) % 8] += 0.5
+        return v
+
+
+def test_feature_builder_form_dense_and_vectors():
+    fb = E.FeatureBuilder(StubFormUSVS(), {None: 0, "VERB": 1}, {"PAST": 0}, 0)
+    r1 = fb.meaning_row(["run.v.01"], [])
+    r2 = fb.meaning_row(["run.v.01"], ["PAST"])
+    assert r1 != 0 and r2 != 0 and r1 != r2
+    vecs = fb.vectors([0, r1, r2])
+    assert vecs.shape == (3, 8)
+    assert not np.allclose(vecs[1], vecs[2])
+    # collate accepts FeatureBuilder directly without stacking full table
+    infos = [E.TokenInfo("ran", "VERB", ["PAST"], "word", ["run.v.01"], "run")]
+    b = E.collate([fb.build(infos)], fb, 1)
+    assert np.allclose(b["meaning"][0, 0].numpy(), vecs[2])
+
+
+def test_grammar_admissibility_preserves_single_root_and_guides_ties():
+    tb = E.default_grammar_table()
+    assert tb is not None
+    cfg = dict(d_in=32, hidden=16, layers=1, hash_buckets=0, d_arc=16, d_rel=16, dropout=0.0)
+    labels = ["ROOT", "SUBJECT", "OBJECT", "DESCRIPTION", "MODIFICATION"]
+    pv = {None: 0, "DET": 1, "NOUN": 2, "VERB": 3}
+    sv = {}
+    net = E.EncoderNet(len(pv), len(sv), len(labels), 8, **cfg)
+    fb = E.FeatureBuilder(StubFormUSVS(), pv, sv, 0)
+    enc_g = E.NaomiEncoder(net, labels, fb, cfg, grammar=tb, grammar_weight=1.0)
+    infos = [
+        E.TokenInfo("the", "DET", [], "word", ["s0"], "the"),
+        E.TokenInfo("dog", "NOUN", [], "word", ["s1"], "dog"),
+        E.TokenInfo("ran", "VERB", [], "word", ["s2"], "ran"),
+    ]
+    prop, _ = enc_g.decode_infos("the dog ran", infos)
+    _single_root_acyclic(prop.heads)
+    # With tied logits (zeros), grammar bonus for NOUN <-before- DET selects DESCRIPTION
+    H_zero = torch.zeros(1, 3, 32)
+    # Zero out rel_out final linear layer so logits are tied before grammar bonus
+    with torch.no_grad():
+        net.rel_out[-1].weight.zero_()
+        net.rel_out[-1].bias.zero_()
+    ids, _ = enc_g._rels(H_zero, [(0, 2)], infos)  # dep=0 (DET), head=slot 2 (token 1 = NOUN)
+    assert labels[ids[0]] == "DESCRIPTION"
+
+
+def test_checkpoint_d_axes_compatibility(tmp_path):
+    enc, _ = _random_net()
+    p = tmp_path / "ckpt8.pt"
+    torch.save({
+        "config": enc.config,
+        "state": enc.net.state_dict(),
+        "pos_vocab": enc.builder.pos_vocab,
+        "sub_vocab": enc.builder.sub_vocab,
+        "rel_labels": enc.rel_labels,
+    }, p)
+    assert E.checkpoint_is_compatible(str(p), StubUSVS())
+    class WideUSVS(StubUSVS):
+        axes = [f"ax{i}" for i in range(16)]
+    assert not E.checkpoint_is_compatible(str(p), WideUSVS())
+    with pytest.raises(ValueError):
+        E.NaomiEncoder.load(str(p), usvs=WideUSVS())

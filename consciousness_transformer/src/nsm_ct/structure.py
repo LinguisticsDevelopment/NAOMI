@@ -72,7 +72,11 @@ def _token_annotations(tree: ParseTree) -> List[Tuple[int, str, str, int, List[i
     skipped (they can't be aligned to a token). ``meaning_prime_ids`` is the word's
     meaning tree as a (capped) bag of prime ids, empty when no meaning is attached.
     """
-    from .thought import meaning_prime_ids  # local import (avoids import cycle)
+    try:
+        from .thought import meaning_prime_ids  # optional legacy meaning attachment
+    except ImportError:
+        def meaning_prime_ids(_m) -> List[int]:
+            return []
 
     out: List[Tuple[int, str, str, int, List[int]]] = []
 

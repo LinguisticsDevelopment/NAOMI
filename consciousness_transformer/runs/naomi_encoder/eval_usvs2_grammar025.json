@@ -1,0 +1,794 @@
+{
+ "ckpt": "runs/naomi_encoder/usvs2_best.pt",
+ "grammar_weight": 0.25,
+ "meta": {
+  "epoch": 6,
+  "dev": {
+   "loss": 0.3750404016635404,
+   "uas": 0.899951346808793,
+   "las": 0.8813304436286434,
+   "n": 22609,
+   "score": 0.8813304436286434
+  },
+  "args": {
+   "tag": "usvs2",
+   "gold": "C:\\Users\\wdgon\\.gemini\\antigravity\\scratch\\NAOMI\\consciousness_transformer\\runs\\gold_v7.jsonl.gz",
+   "max_minutes": 20.0,
+   "epochs": 30,
+   "patience": 5,
+   "hidden": 128,
+   "layers": 2,
+   "hash_buckets": 0,
+   "lr": 0.003,
+   "batch_tokens": 1800,
+   "seed": 0,
+   "limit": 0,
+   "threads": 4,
+   "out_dir": "C:\\Users\\wdgon\\.gemini\\antigravity\\scratch\\NAOMI\\consciousness_transformer\\runs\\naomi_encoder",
+   "base_cache": "C:\\Users\\wdgon\\.gemini\\antigravity\\scratch\\NAOMI\\consciousness_transformer\\runs\\naomi_encoder\\prep_cache.pkl",
+   "extra_train": null,
+   "extra_dev": null,
+   "no_treebank_links": false,
+   "select_parser_dev": false
+  },
+  "n_params": 1392141,
+  "train_sentences": 26447
+ },
+ "test_split": {
+  "connected_sentences": {
+   "model": {
+    "11-20": {
+     "sentences": 83,
+     "tokens": 1164,
+     "uas": 0.9158,
+     "las": 0.9012,
+     "exact_unlabelled": 0.4458,
+     "exact_labelled": 0.4337,
+     "scorer_meaning": 86.28,
+     "scorer_shape": 87.47,
+     "scorer_overall": 86.88
+    },
+    "21-35": {
+     "sentences": 20,
+     "tokens": 480,
+     "uas": 0.8375,
+     "las": 0.8229,
+     "exact_unlabelled": 0.05,
+     "exact_labelled": 0.05,
+     "scorer_meaning": 71.07,
+     "scorer_shape": 72.68,
+     "scorer_overall": 71.87
+    },
+    "<=10": {
+     "sentences": 310,
+     "tokens": 1771,
+     "uas": 0.9142,
+     "las": 0.8899,
+     "exact_unlabelled": 0.7516,
+     "exact_labelled": 0.7,
+     "scorer_meaning": 88.73,
+     "scorer_shape": 89.63,
+     "scorer_overall": 89.18
+    },
+    "all": {
+     "sentences": 413,
+     "tokens": 3415,
+     "uas": 0.904,
+     "las": 0.8843,
+     "exact_unlabelled": 0.6562,
+     "exact_labelled": 0.615,
+     "scorer_meaning": 87.38,
+     "scorer_shape": 88.38,
+     "scorer_overall": 87.88
+    }
+   },
+   "baseline_nearest_verb": {
+    "11-20": {
+     "sentences": 83,
+     "tokens": 1164,
+     "uas": 0.3067,
+     "las": 0.256,
+     "exact_unlabelled": 0.0,
+     "exact_labelled": 0.0,
+     "scorer_meaning": 17.12,
+     "scorer_shape": 22.09,
+     "scorer_overall": 19.61
+    },
+    "21-35": {
+     "sentences": 20,
+     "tokens": 480,
+     "uas": 0.2833,
+     "las": 0.2417,
+     "exact_unlabelled": 0.0,
+     "exact_labelled": 0.0,
+     "scorer_meaning": 11.4,
+     "scorer_shape": 14.96,
+     "scorer_overall": 13.18
+    },
+    "<=10": {
+     "sentences": 310,
+     "tokens": 1771,
+     "uas": 0.3834,
+     "las": 0.3292,
+     "exact_unlabelled": 0.1484,
+     "exact_labelled": 0.1161,
+     "scorer_meaning": 34.27,
+     "scorer_shape": 43.98,
+     "scorer_overall": 39.12
+    },
+    "all": {
+     "sentences": 413,
+     "tokens": 3415,
+     "uas": 0.3432,
+     "las": 0.2919,
+     "exact_unlabelled": 0.1114,
+     "exact_labelled": 0.0872,
+     "scorer_meaning": 29.72,
+     "scorer_shape": 38.17,
+     "scorer_overall": 33.94
+    }
+   }
+  },
+  "fragmented_sentences": {
+   "sentences": 1098,
+   "supervised_agreement": {
+    "sentences": 1098,
+    "tokens": 18923,
+    "uas": 0.887,
+    "las": 0.8693,
+    "exact_unlabelled": 0.2878,
+    "exact_labelled": 0.2459,
+    "scorer_meaning": null,
+    "scorer_shape": null,
+    "scorer_overall": null
+   },
+   "by_band": {
+    "11-20": {
+     "sentences": 333,
+     "tokens": 4200,
+     "uas": 0.8729,
+     "las": 0.8507,
+     "exact_unlabelled": 0.3033,
+     "exact_labelled": 0.2523,
+     "scorer_meaning": null,
+     "scorer_shape": null,
+     "scorer_overall": null
+    },
+    "21-35": {
+     "sentences": 353,
+     "tokens": 7766,
+     "uas": 0.8859,
+     "las": 0.868,
+     "exact_unlabelled": 0.1501,
+     "exact_labelled": 0.1076,
+     "scorer_meaning": null,
+     "scorer_shape": null,
+     "scorer_overall": null
+    },
+    "36+": {
+     "sentences": 162,
+     "tokens": 5759,
+     "uas": 0.905,
+     "las": 0.8911,
+     "exact_unlabelled": 0.0679,
+     "exact_labelled": 0.0494,
+     "scorer_meaning": null,
+     "scorer_shape": null,
+     "scorer_overall": null
+    },
+    "<=10": {
+     "sentences": 250,
+     "tokens": 1198,
+     "uas": 0.8564,
+     "las": 0.8372,
+     "exact_unlabelled": 0.604,
+     "exact_labelled": 0.56,
+     "scorer_meaning": null,
+     "scorer_shape": null,
+     "scorer_overall": null
+    }
+   },
+   "unknown_tokens": 4500,
+   "supervised_tokens": 18923,
+   "unknown_placement_share": {
+    "inside another piece": 0.8976,
+    "own piece": 0.0516,
+    "ROOT": 0.0509
+   },
+   "output_single_rooted_connected_share": 1.0,
+   "main_root_agreement": 0.7304,
+   "margin_added_links": {
+    "mean": 2.222,
+    "median": 1.555
+   },
+   "margin_supervised_links": {
+    "mean": 6.596,
+    "median": 5.601
+   },
+   "top1_prob_added": {
+    "mean": 0.606,
+    "median": 0.651
+   },
+   "top1_prob_supervised": {
+    "mean": 0.897,
+    "median": 0.995
+   },
+   "relations_used_for_added_links": {
+    "MODIFICATION": 0.2702,
+    "COORDINATION": 0.2544,
+    "OBJECT": 0.1204,
+    "SPECIFICATION": 0.0724,
+    "DESCRIPTION": 0.0602,
+    "SUBJECT": 0.0553,
+    "ROOT": 0.0509,
+    "COMPLEMENT": 0.0411,
+    "SUBORDINATION": 0.0331,
+    "PREPOSITION": 0.026,
+    "INDIRECT_OBJECT": 0.0116,
+    "APPOSITION": 0.0042
+   }
+  }
+ },
+ "dev_split": {
+  "connected_sentences": {
+   "model": {
+    "11-20": {
+     "sentences": 141,
+     "tokens": 2030,
+     "uas": 0.9074,
+     "las": 0.8926,
+     "exact_unlabelled": 0.461,
+     "exact_labelled": 0.4397,
+     "scorer_meaning": 86.23,
+     "scorer_shape": 87.17,
+     "scorer_overall": 86.7
+    },
+    "21-35": {
+     "sentences": 28,
+     "tokens": 683,
+     "uas": 0.8814,
+     "las": 0.8668,
+     "exact_unlabelled": 0.1071,
+     "exact_labelled": 0.1071,
+     "scorer_meaning": 82.23,
+     "scorer_shape": 83.52,
+     "scorer_overall": 82.88
+    },
+    "<=10": {
+     "sentences": 262,
+     "tokens": 1561,
+     "uas": 0.9231,
+     "las": 0.9122,
+     "exact_unlabelled": 0.7863,
+     "exact_labelled": 0.7519,
+     "scorer_meaning": 90.94,
+     "scorer_shape": 91.76,
+     "scorer_overall": 91.35
+    },
+    "all": {
+     "sentences": 431,
+     "tokens": 4274,
+     "uas": 0.909,
+     "las": 0.8956,
+     "exact_unlabelled": 0.6357,
+     "exact_labelled": 0.6079,
+     "scorer_meaning": 88.83,
+     "scorer_shape": 89.72,
+     "scorer_overall": 89.28
+    }
+   },
+   "baseline_nearest_verb": {
+    "11-20": {
+     "sentences": 141,
+     "tokens": 2030,
+     "uas": 0.2808,
+     "las": 0.232,
+     "exact_unlabelled": 0.0,
+     "exact_labelled": 0.0,
+     "scorer_meaning": 14.76,
+     "scorer_shape": 20.03,
+     "scorer_overall": 17.39
+    },
+    "21-35": {
+     "sentences": 28,
+     "tokens": 683,
+     "uas": 0.2811,
+     "las": 0.246,
+     "exact_unlabelled": 0.0,
+     "exact_labelled": 0.0,
+     "scorer_meaning": 13.75,
+     "scorer_shape": 17.25,
+     "scorer_overall": 15.5
+    },
+    "<=10": {
+     "sentences": 262,
+     "tokens": 1561,
+     "uas": 0.3587,
+     "las": 0.3088,
+     "exact_unlabelled": 0.1641,
+     "exact_labelled": 0.1221,
+     "scorer_meaning": 34.38,
+     "scorer_shape": 44.96,
+     "scorer_overall": 39.67
+    },
+    "all": {
+     "sentences": 431,
+     "tokens": 4274,
+     "uas": 0.3093,
+     "las": 0.2623,
+     "exact_unlabelled": 0.0998,
+     "exact_labelled": 0.0742,
+     "scorer_meaning": 26.62,
+     "scorer_shape": 35.0,
+     "scorer_overall": 30.81
+    }
+   }
+  },
+  "fragmented_sentences": {
+   "sentences": 1069,
+   "supervised_agreement": {
+    "sentences": 1069,
+    "tokens": 18335,
+    "uas": 0.8793,
+    "las": 0.8592,
+    "exact_unlabelled": 0.2348,
+    "exact_labelled": 0.1899,
+    "scorer_meaning": null,
+    "scorer_shape": null,
+    "scorer_overall": null
+   },
+   "by_band": {
+    "11-20": {
+     "sentences": 392,
+     "tokens": 5109,
+     "uas": 0.8647,
+     "las": 0.8405,
+     "exact_unlabelled": 0.2372,
+     "exact_labelled": 0.1811,
+     "scorer_meaning": null,
+     "scorer_shape": null,
+     "scorer_overall": null
+    },
+    "21-35": {
+     "sentences": 372,
+     "tokens": 8221,
+     "uas": 0.8852,
+     "las": 0.8674,
+     "exact_unlabelled": 0.1263,
+     "exact_labelled": 0.0995,
+     "scorer_meaning": null,
+     "scorer_shape": null,
+     "scorer_overall": null
+    },
+    "36+": {
+     "sentences": 115,
+     "tokens": 3950,
+     "uas": 0.8861,
+     "las": 0.8676,
+     "exact_unlabelled": 0.0435,
+     "exact_labelled": 0.0,
+     "scorer_meaning": null,
+     "scorer_shape": null,
+     "scorer_overall": null
+    },
+    "<=10": {
+     "sentences": 190,
+     "tokens": 1055,
+     "uas": 0.8787,
+     "las": 0.855,
+     "exact_unlabelled": 0.5579,
+     "exact_labelled": 0.5,
+     "scorer_meaning": null,
+     "scorer_shape": null,
+     "scorer_overall": null
+    }
+   },
+   "unknown_tokens": 4114,
+   "supervised_tokens": 18335,
+   "unknown_placement_share": {
+    "inside another piece": 0.8751,
+    "own piece": 0.0634,
+    "ROOT": 0.0615
+   },
+   "output_single_rooted_connected_share": 1.0,
+   "main_root_agreement": 0.7016,
+   "margin_added_links": {
+    "mean": 2.301,
+    "median": 1.585
+   },
+   "margin_supervised_links": {
+    "mean": 6.49,
+    "median": 5.436
+   },
+   "top1_prob_added": {
+    "mean": 0.604,
+    "median": 0.65
+   },
+   "top1_prob_supervised": {
+    "mean": 0.89,
+    "median": 0.994
+   },
+   "relations_used_for_added_links": {
+    "MODIFICATION": 0.2591,
+    "COORDINATION": 0.2409,
+    "OBJECT": 0.1121,
+    "DESCRIPTION": 0.0785,
+    "ROOT": 0.0615,
+    "SPECIFICATION": 0.0591,
+    "SUBJECT": 0.0579,
+    "COMPLEMENT": 0.0501,
+    "PREPOSITION": 0.0321,
+    "SUBORDINATION": 0.0311,
+    "INDIRECT_OBJECT": 0.0134,
+    "APPOSITION": 0.0044
+   }
+  }
+ },
+ "frozen_holdout": {
+  "connected_sentences": {
+   "model": {
+    "11-20": {
+     "sentences": 14,
+     "tokens": 196,
+     "uas": 0.9235,
+     "las": 0.8929,
+     "exact_unlabelled": 0.4286,
+     "exact_labelled": 0.2857,
+     "scorer_meaning": 86.67,
+     "scorer_shape": 87.45,
+     "scorer_overall": 87.06
+    },
+    "<=10": {
+     "sentences": 16,
+     "tokens": 120,
+     "uas": 0.8917,
+     "las": 0.8583,
+     "exact_unlabelled": 0.6875,
+     "exact_labelled": 0.5625,
+     "scorer_meaning": 89.72,
+     "scorer_shape": 91.8,
+     "scorer_overall": 90.76
+    },
+    "all": {
+     "sentences": 30,
+     "tokens": 316,
+     "uas": 0.9114,
+     "las": 0.8797,
+     "exact_unlabelled": 0.5667,
+     "exact_labelled": 0.4333,
+     "scorer_meaning": 88.3,
+     "scorer_shape": 89.77,
+     "scorer_overall": 89.03
+    }
+   },
+   "baseline_nearest_verb": {
+    "11-20": {
+     "sentences": 14,
+     "tokens": 196,
+     "uas": 0.2551,
+     "las": 0.2245,
+     "exact_unlabelled": 0.0,
+     "exact_labelled": 0.0,
+     "scorer_meaning": 16.55,
+     "scorer_shape": 22.04,
+     "scorer_overall": 19.29
+    },
+    "<=10": {
+     "sentences": 16,
+     "tokens": 120,
+     "uas": 0.4,
+     "las": 0.3167,
+     "exact_unlabelled": 0.0625,
+     "exact_labelled": 0.0625,
+     "scorer_meaning": 28.32,
+     "scorer_shape": 40.1,
+     "scorer_overall": 34.21
+    },
+    "all": {
+     "sentences": 30,
+     "tokens": 316,
+     "uas": 0.3101,
+     "las": 0.2595,
+     "exact_unlabelled": 0.0333,
+     "exact_labelled": 0.0333,
+     "scorer_meaning": 22.82,
+     "scorer_shape": 31.67,
+     "scorer_overall": 27.25
+    }
+   }
+  },
+  "fragmented_sentences": {
+   "sentences": 64,
+   "supervised_agreement": {
+    "sentences": 64,
+    "tokens": 1223,
+    "uas": 0.8953,
+    "las": 0.8774,
+    "exact_unlabelled": 0.2344,
+    "exact_labelled": 0.2031,
+    "scorer_meaning": null,
+    "scorer_shape": null,
+    "scorer_overall": null
+   },
+   "by_band": {
+    "11-20": {
+     "sentences": 27,
+     "tokens": 346,
+     "uas": 0.8902,
+     "las": 0.8613,
+     "exact_unlabelled": 0.4074,
+     "exact_labelled": 0.3333,
+     "scorer_meaning": null,
+     "scorer_shape": null,
+     "scorer_overall": null
+    },
+    "21-35": {
+     "sentences": 23,
+     "tokens": 481,
+     "uas": 0.8877,
+     "las": 0.8732,
+     "exact_unlabelled": 0.087,
+     "exact_labelled": 0.087,
+     "scorer_meaning": null,
+     "scorer_shape": null,
+     "scorer_overall": null
+    },
+    "36+": {
+     "sentences": 12,
+     "tokens": 384,
+     "uas": 0.9141,
+     "las": 0.901,
+     "exact_unlabelled": 0.0833,
+     "exact_labelled": 0.0833,
+     "scorer_meaning": null,
+     "scorer_shape": null,
+     "scorer_overall": null
+    },
+    "<=10": {
+     "sentences": 2,
+     "tokens": 12,
+     "uas": 0.75,
+     "las": 0.75,
+     "exact_unlabelled": 0.5,
+     "exact_labelled": 0.5,
+     "scorer_meaning": null,
+     "scorer_shape": null,
+     "scorer_overall": null
+    }
+   },
+   "unknown_tokens": 349,
+   "supervised_tokens": 1223,
+   "unknown_placement_share": {
+    "inside another piece": 0.914,
+    "own piece": 0.0516,
+    "ROOT": 0.0344
+   },
+   "output_single_rooted_connected_share": 1.0,
+   "main_root_agreement": 0.7188,
+   "margin_added_links": {
+    "mean": 1.881,
+    "median": 1.364
+   },
+   "margin_supervised_links": {
+    "mean": 6.379,
+    "median": 5.471
+   },
+   "top1_prob_added": {
+    "mean": 0.594,
+    "median": 0.638
+   },
+   "top1_prob_supervised": {
+    "mean": 0.9,
+    "median": 0.995
+   },
+   "relations_used_for_added_links": {
+    "MODIFICATION": 0.3009,
+    "COORDINATION": 0.2521,
+    "DESCRIPTION": 0.0774,
+    "OBJECT": 0.0688,
+    "COMPLEMENT": 0.0659,
+    "SPECIFICATION": 0.0659,
+    "SUBJECT": 0.0602,
+    "PREPOSITION": 0.0372,
+    "ROOT": 0.0344,
+    "SUBORDINATION": 0.0344,
+    "APPOSITION": 0.0029
+   }
+  }
+ },
+ "frozen_holdout_dev": {
+  "connected_sentences": {
+   "model": {
+    "11-20": {
+     "sentences": 8,
+     "tokens": 116,
+     "uas": 0.8879,
+     "las": 0.8621,
+     "exact_unlabelled": 0.375,
+     "exact_labelled": 0.25,
+     "scorer_meaning": 88.73,
+     "scorer_shape": 90.72,
+     "scorer_overall": 89.73
+    },
+    "21-35": {
+     "sentences": 2,
+     "tokens": 45,
+     "uas": 0.9556,
+     "las": 0.8889,
+     "exact_unlabelled": 0.5,
+     "exact_labelled": 0.0,
+     "scorer_meaning": 81.08,
+     "scorer_shape": 84.09,
+     "scorer_overall": 82.58
+    },
+    "<=10": {
+     "sentences": 5,
+     "tokens": 25,
+     "uas": 0.96,
+     "las": 0.92,
+     "exact_unlabelled": 0.8,
+     "exact_labelled": 0.6,
+     "scorer_meaning": 91.33,
+     "scorer_shape": 91.33,
+     "scorer_overall": 91.33
+    },
+    "all": {
+     "sentences": 15,
+     "tokens": 186,
+     "uas": 0.914,
+     "las": 0.8763,
+     "exact_unlabelled": 0.5333,
+     "exact_labelled": 0.3333,
+     "scorer_meaning": 88.58,
+     "scorer_shape": 90.04,
+     "scorer_overall": 89.31
+    }
+   },
+   "baseline_nearest_verb": {
+    "11-20": {
+     "sentences": 8,
+     "tokens": 116,
+     "uas": 0.1983,
+     "las": 0.1897,
+     "exact_unlabelled": 0.0,
+     "exact_labelled": 0.0,
+     "scorer_meaning": 11.0,
+     "scorer_shape": 18.79,
+     "scorer_overall": 14.89
+    },
+    "21-35": {
+     "sentences": 2,
+     "tokens": 45,
+     "uas": 0.2444,
+     "las": 0.2,
+     "exact_unlabelled": 0.0,
+     "exact_labelled": 0.0,
+     "scorer_meaning": 8.35,
+     "scorer_shape": 20.04,
+     "scorer_overall": 14.2
+    },
+    "<=10": {
+     "sentences": 5,
+     "tokens": 25,
+     "uas": 0.4,
+     "las": 0.28,
+     "exact_unlabelled": 0.2,
+     "exact_labelled": 0.0,
+     "scorer_meaning": 24.22,
+     "scorer_shape": 30.88,
+     "scorer_overall": 27.55
+    },
+    "all": {
+     "sentences": 15,
+     "tokens": 186,
+     "uas": 0.2366,
+     "las": 0.2043,
+     "exact_unlabelled": 0.0667,
+     "exact_labelled": 0.0,
+     "scorer_meaning": 15.05,
+     "scorer_shape": 22.98,
+     "scorer_overall": 19.02
+    }
+   }
+  },
+  "fragmented_sentences": {
+   "sentences": 83,
+   "supervised_agreement": {
+    "sentences": 83,
+    "tokens": 1596,
+    "uas": 0.8916,
+    "las": 0.8772,
+    "exact_unlabelled": 0.253,
+    "exact_labelled": 0.2048,
+    "scorer_meaning": null,
+    "scorer_shape": null,
+    "scorer_overall": null
+   },
+   "by_band": {
+    "11-20": {
+     "sentences": 23,
+     "tokens": 308,
+     "uas": 0.9058,
+     "las": 0.8831,
+     "exact_unlabelled": 0.2609,
+     "exact_labelled": 0.2174,
+     "scorer_meaning": null,
+     "scorer_shape": null,
+     "scorer_overall": null
+    },
+    "21-35": {
+     "sentences": 38,
+     "tokens": 826,
+     "uas": 0.8692,
+     "las": 0.8547,
+     "exact_unlabelled": 0.1053,
+     "exact_labelled": 0.0526,
+     "scorer_meaning": null,
+     "scorer_shape": null,
+     "scorer_overall": null
+    },
+    "36+": {
+     "sentences": 11,
+     "tokens": 394,
+     "uas": 0.9112,
+     "las": 0.9036,
+     "exact_unlabelled": 0.0909,
+     "exact_labelled": 0.0909,
+     "scorer_meaning": null,
+     "scorer_shape": null,
+     "scorer_overall": null
+    },
+    "<=10": {
+     "sentences": 11,
+     "tokens": 68,
+     "uas": 0.9853,
+     "las": 0.9706,
+     "exact_unlabelled": 0.9091,
+     "exact_labelled": 0.8182,
+     "scorer_meaning": null,
+     "scorer_shape": null,
+     "scorer_overall": null
+    }
+   },
+   "unknown_tokens": 334,
+   "supervised_tokens": 1596,
+   "unknown_placement_share": {
+    "inside another piece": 0.8952,
+    "own piece": 0.0659,
+    "ROOT": 0.0389
+   },
+   "output_single_rooted_connected_share": 1.0,
+   "main_root_agreement": 0.7952,
+   "margin_added_links": {
+    "mean": 2.167,
+    "median": 1.367
+   },
+   "margin_supervised_links": {
+    "mean": 6.579,
+    "median": 5.772
+   },
+   "top1_prob_added": {
+    "mean": 0.545,
+    "median": 0.541
+   },
+   "top1_prob_supervised": {
+    "mean": 0.903,
+    "median": 0.996
+   },
+   "relations_used_for_added_links": {
+    "COORDINATION": 0.3383,
+    "MODIFICATION": 0.2455,
+    "OBJECT": 0.0868,
+    "DESCRIPTION": 0.0719,
+    "SUBJECT": 0.0569,
+    "SPECIFICATION": 0.0509,
+    "COMPLEMENT": 0.0479,
+    "ROOT": 0.0389,
+    "SUBORDINATION": 0.0299,
+    "PREPOSITION": 0.018,
+    "INDIRECT_OBJECT": 0.015
+   }
+  }
+ },
+ "test_fragmented_contiguous_share": 0.7587
+}

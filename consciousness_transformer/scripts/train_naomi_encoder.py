@@ -221,7 +221,8 @@ def main():
 
     cache = Path(a.base_cache)
     if cache.exists() and not a.limit:
-        d = pickle.load(open(cache, "rb"))
+        with open(cache, "rb") as f:
+            d = pickle.load(f)
         items, keys, skipped = d["items"], d["keys"], d["skipped"]
         print(f"loaded prep cache {cache.name}: {len(items)} items", flush=True)
     else:
@@ -235,16 +236,18 @@ def main():
         ids = {r["id"]: k for r, k in zip(recs, keys_all or source_keys(recs))}
         keys = [ids[it["id"]] for it in items]
         if not a.limit:
-            pickle.dump({"items": items, "keys": keys, "skipped": skipped}, open(cache, "wb"))
+            with open(cache, "wb") as f:
+                pickle.dump({"items": items, "keys": keys, "skipped": skipped}, f)
         print(f"prepped {len(items)} items (skipped {skipped} token mismatches) in {time.time() - t0:.0f}s", flush=True)
 
     splits = make_splits(keys, seed=a.seed) if not a.limit else make_splits(keys, seed=a.seed, dev_frac=0.1, test_frac=0.1)
     for it, k in zip(items, keys):
         it["split"] = splits[k]
     if not a.limit:
-        json.dump({"seed": a.seed, "chunk": CHUNK, "split_of_source": splits,
-                   "counts": {s: sum(1 for it in items if it["split"] == s) for s in ("train", "dev", "test")}},
-                  open(out / "splits.json", "w"), indent=1, sort_keys=True)
+        with open(out / "splits.json", "w") as f:
+            json.dump({"seed": a.seed, "chunk": CHUNK, "split_of_source": splits,
+                       "counts": {s: sum(1 for it in items if it["split"] == s) for s in ("train", "dev", "test")}},
+                      f, indent=1, sort_keys=True)
     tr = [it for it in items if it["split"] == "train"]
     dv = [it for it in items if it["split"] == "dev"]
     te = [it for it in items if it["split"] == "test"]
@@ -318,9 +321,10 @@ def main():
             loss.backward()
             torch.nn.utils.clip_grad_norm_(net.parameters(), 5.0)
             opt.step()
-            tl, th, tlc, tn = tl + float(loss) * n, th + ch, tlc + cl, tn + n
+            loss_val = float(loss.detach())
+            tl, th, tlc, tn = tl + loss_val * n, th + ch, tlc + cl, tn + n
             if k % 100 == 0:
-                print(f"  ep {ep} batch {k}/{len(bl)} loss {float(loss):.3f} {time.time() - te0:.0f}s", flush=True)
+                print(f"  ep {ep} batch {k}/{len(bl)} loss {loss_val:.3f} {time.time() - te0:.0f}s", flush=True)
             if (time.time() - train_start) / 60 > a.max_minutes:
                 break
         dm = dev_eval(net, dv, table, n_sub)

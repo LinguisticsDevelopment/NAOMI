@@ -1,79 +1,231 @@
-"""Fast tests for the grammar-backwards decoder prototype (no training, no corpus parse)."""
-import sys
+"""Tests for the USVS-aware NAOMI decoder (naomi.decoder)."""
 from pathlib import Path
 
+import numpy as np
 import pytest
 
-sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
+from naomi import decoder as D
+from naomi import orderer as O
+from naomi.encoder import FeatureBuilder
+from naomi.grammar import derive_order_table, load_grammar
+from naomi.types import KIND_NAME, KIND_WORD, REL_ROOT, Node, Tree
+from nsm_ct.ground.axes import MORPHOLOGY_SUBTYPE_DIMS, morphology_dims_for
 
-from naomi import decoder as D  # noqa: E402
-
-TREE = {"clauses": [{"predicate": "chased", "roles": [
-    {"relation": "OBJECT", "word": "cat", "token_index": 6},
-    {"relation": "DESCRIPTION", "word": "old", "token_index": 1},
-    {"relation": "SUBJECT", "word": "dog", "token_index": 2}]}]}
-POS = {"chased": "VERB", "dog": "NOUN", "cat": "NOUN", "old": "ADJ"}
-
-
-@pytest.fixture(scope="module")
-def table():
-    return D.derive_order_table(D.load_grammar())
+AXES = [
+    "NOT", "KNOWN", "GOAL", "BEFORE", "NOW", "MUCH_MANY", "ONE", "MORE",
+    "lex:verb.contact", "lex:verb.motion", "lex:noun.person", "lex:noun.artifact",
+]
 
 
-def test_order_table_is_read_from_grammar(table):
-    def one(rel, head):
-        return {(e.side, e.idx) for e in table.entries if e.rel == rel and e.head == head and not e.extra}
-    assert one("SUBJECT", "PREDICATE") == {("before", 0)}
-    assert ("after", 0) in one("OBJECT", "VERBAL") and ("after", 1) in one("OBJECT", "VERBAL")
-    assert one("DESCRIPTION", "NOUN") == {("before", -1)}
-    assert table.serves("NOUN", "NOMINAL") and table.serves("VERBAL", "PREDICATE")
-    # PP rules need a PREP anchor: a function-word slot the tree does not carry
-    assert any(e.rel == "PREPOSITION" and e.head == "PREP" for e in table.entries)
+class StubUSVS:
+    """Lightweight USVS v2 stand-in with Block A + Block B axes and form_dense."""
+
+    def __init__(self):
+        self.axes = list(AXES)
+        self._axis_index = {a: i for i, a in enumerate(self.axes)}
+        self.sense_ids = [
+            "fn.en.not.1",
+            "fn.en.the.1",
+            "fn.en.to.1",
+            "fn.en.before.1",
+            "punch.v.01",
+            "hit.v.01",
+            "run.v.01",
+            "male_child.n.01",
+            "bag.n.01",
+        ]
+        self.sense_lemmas = [
+            ["not"],
+            ["the"],
+            ["to"],
+            ["before"],
+            ["plug", "punch"],
+            ["hit"],
+            ["run"],
+            ["boy", "male_child"],
+            ["bag"],
+        ]
+        self._sense_index = {s: i for i, s in enumerate(self.sense_ids)}
+        self._vecs = {
+            "fn.en.not.1": {"NOT": 1.0},
+            "fn.en.the.1": {"KNOWN": 1.0},
+            "fn.en.to.1": {"GOAL": 1.0},
+            "fn.en.before.1": {"BEFORE": 1.0},
+            "punch.v.01": {"lex:verb.contact": 1.0},
+            "hit.v.01": {"lex:verb.contact": 0.9},
+            "run.v.01": {"lex:verb.motion": 1.0},
+            "male_child.n.01": {"lex:noun.person": 1.0},
+            "bag.n.01": {"lex:noun.artifact": 1.0},
+        }
+        # CSR fields for nearest-synset Block-B/C search
+        indptr, indices, vals = [0], [], []
+        for sid in self.sense_ids:
+            for ax, val in sorted((self._axis_index[a], v) for a, v in self._vecs[sid].items()):
+                indices.append(ax)
+                vals.append(val)
+            indptr.append(len(indices))
+        self.sense_indptr = np.asarray(indptr, dtype=np.int64)
+        self.sense_axis_idx = np.asarray(indices, dtype=np.int32)
+        self.sense_axis_val = np.asarray(vals, dtype=np.float32)
+
+    def sense_signature(self, sid):
+        return dict(self._vecs.get(sid, {}))
+
+    def sense_dense(self, sid):
+        sig = self._vecs.get(sid)
+        if sig is None:
+            return None
+        v = np.zeros(len(self.axes), dtype=np.float32)
+        for ax, val in sig.items():
+            v[self._axis_index[ax]] = val
+        return v
+
+    def form_dense(self, sid, subtypes=()):
+        v = self.sense_dense(sid)
+        if v is None or sid.startswith("fn."):
+            return v
+        for ax, val in morphology_dims_for(subtypes).items():
+            j = self._axis_index.get(ax)
+            if j is not None and val > v[j]:
+                v[j] = val
+        return v
 
 
-def test_spanish_grammar_has_same_format():
-    es = D.derive_order_table(D.load_grammar(D.REPO / "quantum_parser" / "grammars" / "spanish.json"))
-    assert any(e.rel == "SUBJECT" and e.side == "before" for e in es.entries)
+def _vec(usvs, dims):
+    v = np.zeros(len(usvs.axes), dtype=np.float32)
+    for ax, val in dims.items():
+        v[usvs._axis_index[ax]] = val
+    return v
 
 
-def test_candidates_use_only_tree_tokens_and_respect_derived_order(table):
-    cands = D.linearize(TREE, table, POS)
-    assert cands
-    for c in cands:
-        assert sorted(c) == sorted(["chased", "cat", "old", "dog"])      # nothing invented, nothing lost
-        assert c.index("dog") < c.index("chased")                        # SUBJECT precedes predicate
-        assert c.index("chased") < c.index("cat")                        # OBJECT follows predicate
-    assert ["old", "dog", "chased", "cat"] in cands
+def _stub_decoder():
+    return D.NaomiDecoder(orderer=None, usvs=StubUSVS(), grammar=derive_order_table(load_grammar()))
 
 
-def test_candidates_ignore_token_index_and_role_order(table):
-    a = D.linearize(D.strip_positions(TREE, seed=1), table, POS)
-    b = D.linearize(D.strip_positions(TREE, seed=2), table, POS)
-    assert {tuple(x) for x in a} == {tuple(x) for x in b}
-    assert all("token_index" in r for r in TREE["clauses"][0]["roles"])
-    assert all("token_index" not in r for r in D.strip_positions(TREE)["clauses"][0]["roles"])
+def test_closed_class_realization_from_senses_and_vectors():
+    dec = _stub_decoder()
+    u = dec.usvs
+
+    assert dec.realize_node(Node(rel="MODIFICATION", token="", token_index=0, lemma="", pos="PART",
+                                 senses=["fn.en.not.1"])) == "not"
+    assert dec.realize_node(Node(rel="DESCRIPTION", token="", token_index=0, lemma="", pos="DET",
+                                 senses=["fn.en.the.1"])) == "the"
+    assert dec.realize_node(Node(rel="PREPOSITION", token="", token_index=0, lemma="", pos="ADP",
+                                 senses=["fn.en.to.1"])) == "to"
+    assert dec.realize_node(Node(rel="PREPOSITION", token="", token_index=0, lemma="", pos="ADP",
+                                 senses=["fn.en.before.1"])) == "before"
+
+    # Pure Block-A vectors with no sense IDs
+    assert dec.realize_node(Node(rel="MODIFICATION", token="", token_index=0, lemma="", pos="PART"),
+                            vector=_vec(u, {"NOT": 1.0})) == "not"
+    assert dec.realize_node(Node(rel="DESCRIPTION", token="", token_index=0, lemma="", pos="DET"),
+                            vector=_vec(u, {"KNOWN": 1.0})) == "the"
+    assert dec.realize_node(Node(rel="PREPOSITION", token="", token_index=0, lemma="", pos="ADP"),
+                            vector=_vec(u, {"GOAL": 1.0})) == "to"
+    assert dec.realize_node(Node(rel="PREPOSITION", token="", token_index=0, lemma="", pos="ADP"),
+                            vector=_vec(u, {"BEFORE": 1.0})) == "before"
+    assert dec.realize_node(Node(rel="MODIFICATION", token="", token_index=0, lemma="", pos="AUX"),
+                            vector=_vec(u, {"BEFORE": 1.0})) == "did"
 
 
-def test_pp_slot_label_is_only_source_of_preposition(table):
-    assert D.default_slot_fill("PREP", "WITH", "x") == "with"     # open label == the preposition token
-    assert D.default_slot_fill("PREP", "PLACE", "x") is None      # collapsed label: word is gone
-    tree = {"clauses": [{"predicate": "sat", "roles": [{"relation": "SUBJECT", "word": "dog"},
-                                                       {"relation": "WITH", "word": "cat"}]}]}
-    cands = D.linearize(tree, table, {"sat": "VERB", "dog": "NOUN", "cat": "NOUN"})
-    assert ["dog", "sat", "with", "cat"] in cands
+def test_open_class_lemma_and_inflection_via_subtypes_and_form_dense():
+    dec = _stub_decoder()
+    u = dec.usvs
+
+    # Base form (lemma selected via synset head / single-word sense_lemmas)
+    assert dec.realize_node(Node(rel=REL_ROOT, token="", token_index=0, lemma="", pos="VERB",
+                                 senses=["punch.v.01"])) == "punch"
+    assert dec.realize_node(Node(rel="SUBJECT", token="", token_index=0, lemma="", pos="NOUN",
+                                 senses=["male_child.n.01"])) == "boy"
+
+    # Inflection via node.subtypes
+    assert dec.realize_node(Node(rel=REL_ROOT, token="", token_index=0, lemma="", pos="VERB",
+                                 senses=["punch.v.01"], subtypes=["SINGULAR", "THIRD_PERSON"])) == "punches"
+    assert dec.realize_node(Node(rel=REL_ROOT, token="", token_index=0, lemma="", pos="VERB",
+                                 senses=["punch.v.01"], subtypes=["PAST_PARTICIPLE"])) == "punched"
+    assert dec.realize_node(Node(rel=REL_ROOT, token="", token_index=0, lemma="", pos="VERB",
+                                 senses=["punch.v.01"], subtypes=["PARTICIPLE"])) == "punching"
+    assert dec.realize_node(Node(rel=REL_ROOT, token="", token_index=0, lemma="", pos="VERB",
+                                 senses=["run.v.01"], subtypes=["PAST_PARTICIPLE"])) == "ran"
+    assert dec.realize_node(Node(rel="SUBJECT", token="", token_index=0, lemma="", pos="NOUN",
+                                 senses=["male_child.n.01"], subtypes=["PLURAL"])) == "boys"
+
+    # Inflection via form_dense vector when subtypes & senses are stripped
+    v_past = u.form_dense("punch.v.01", ["PAST_PARTICIPLE"])
+    v_3sg = u.form_dense("punch.v.01", ["SINGULAR", "THIRD_PERSON"])
+    v_base = u.form_dense("punch.v.01", [])
+    assert dec.realize_node(Node(rel=REL_ROOT, token="", token_index=0, lemma="", pos="VERB"),
+                            vector=v_past) == "punched"
+    assert dec.realize_node(Node(rel=REL_ROOT, token="", token_index=0, lemma="", pos="VERB"),
+                            vector=v_3sg) == "punches"
+    assert dec.realize_node(Node(rel=REL_ROOT, token="", token_index=0, lemma="", pos="VERB"),
+                            vector=v_base) == "punch"
+
+    # Clean fallback to lemma when open_lexicon is disabled or ambiguous
+    dec_no_lex = D.NaomiDecoder(orderer=None, usvs=u, grammar=False, open_lexicon_path=None)
+    assert dec_no_lex.realize_node(Node(rel=REL_ROOT, token="", token_index=0, lemma="", pos="VERB",
+                                        senses=["punch.v.01"], subtypes=["PAST_PARTICIPLE"])) == "punch"
 
 
-def test_edge_f1_and_bleu():
-    g = D.tree_edges(TREE)
-    assert D.edge_f1(g, g)[2] == 1.0
-    assert D.edge_f1(g, D.tree_edges({"clauses": [{"predicate": "chased", "roles": []}]}))[2] < 1.0
-    assert D.bleu("a b c d".split(), "a b c d".split()) > 0.99
-    assert D.bleu("a b c d".split(), "x y".split()) < 0.3
+def test_name_variable_preservation():
+    dec = _stub_decoder()
+    jim = Node(rel="SUBJECT", token="jim", token_index=0, lemma="jim", pos="PROPN", kind=KIND_NAME)
+    assert dec.realize_node(jim, preserve_tokens=False) == "jim"
+    assert dec.realize_node(jim, preserve_tokens=True) == "jim"
 
 
-def test_decode_selects_by_reparse(table):
-    judge = D.Judge()
-    tree = {"clauses": [{"predicate": "chase", "roles": [
-        {"relation": "OBJECT", "word": "cat"}, {"relation": "SUBJECT", "word": "dog"}]}]}
-    res = D.decode(tree, table, judge, {"chase": "VERB", "dog": "NOUN", "cat": "NOUN"})
-    assert res.parsed and res.f1 == 1.0 and res.tokens == ["dog", "chase", "cat"]
+def test_single_node_and_stub_ordering_decode_tree():
+    dec = _stub_decoder()
+    single = Tree("", Node(rel=REL_ROOT, token="", token_index=0, lemma="", pos="NOUN", senses=["bag.n.01"]))
+    out_single = dec.decode_tree(single, preserve_tokens=False)
+    assert out_single.text == "bag"
+    assert out_single.tokens == ["bag"]
+
+    # Token-stripped tree ordered by grammar fallback: "the boy hit the bag"
+    the1 = Node(rel="DESCRIPTION", token="", token_index=0, lemma="", pos="DET", senses=["fn.en.the.1"])
+    boy = Node(rel="SUBJECT", token="", token_index=1, lemma="", pos="NOUN", senses=["male_child.n.01"],
+               children=[the1])
+    the2 = Node(rel="DESCRIPTION", token="", token_index=3, lemma="", pos="DET", senses=["fn.en.the.1"])
+    bag = Node(rel="OBJECT", token="", token_index=4, lemma="", pos="NOUN", senses=["bag.n.01"],
+               children=[the2])
+    hit = Node(rel=REL_ROOT, token="", token_index=2, lemma="", pos="VERB", senses=["hit.v.01"],
+               children=[boy, bag])
+    out = dec.decode_tree(Tree("", hit), preserve_tokens=False)
+    assert out.text == "the boy hit the bag"
+    assert out.tokens == ["the", "boy", "hit", "the", "bag"]
+
+
+def test_stub_orderer_and_decoder_roundtrip():
+    u = StubUSVS()
+    pos_vocab = {None: 0, "DET": 1, "NOUN": 2, "VERB": 3, "PROPN": 4}
+    sub_vocab = {"PAST_PARTICIPLE": 0, "PLURAL": 1}
+    rels = [REL_ROOT, "SUBJECT", "OBJECT", "DESCRIPTION", O.UNK_REL]
+    net = O.OrdererNet(len(pos_vocab), len(sub_vocab), len(rels), len(u.axes), d=16, rounds=1, d_pair=24, dropout=0.0)
+    orr = O.Orderer(net, FeatureBuilder(u, pos_vocab, sub_vocab, 0), rels, {})
+    dec = D.NaomiDecoder(orderer=orr, usvs=u, grammar=derive_order_table(load_grammar()))
+
+    jim = Node(rel="SUBJECT", token="jim", token_index=0, lemma="jim", pos="PROPN", kind=KIND_NAME)
+    the = Node(rel="DESCRIPTION", token="", token_index=2, lemma="", pos="DET", senses=["fn.en.the.1"])
+    bag = Node(rel="OBJECT", token="", token_index=3, lemma="", pos="NOUN", senses=["bag.n.01"], children=[the])
+    punched = Node(rel=REL_ROOT, token="", token_index=1, lemma="", pos="VERB", senses=["punch.v.01"],
+                   subtypes=["PAST_PARTICIPLE"], children=[jim, bag])
+    out = dec.decode_tree(Tree("", punched), preserve_tokens=False)
+    assert set(out.tokens) == {"jim", "punched", "the", "bag"}
+    assert "jim" in out.tokens and "punched" in out.tokens
+
+
+def test_real_usvs_and_orderer_if_present():
+    ckpt = Path(D.DEFAULT_ORDERER_CKPT)
+    if not ckpt.exists():
+        pytest.skip("usvs2_best.pt not trained yet")
+    dec = D.NaomiDecoder.load(ckpt)
+    the1 = Node(rel="DESCRIPTION", token="", token_index=0, lemma="", pos="DET", senses=["fn.en.the.1"])
+    boy = Node(rel="SUBJECT", token="", token_index=1, lemma="", pos="NOUN", senses=["male_child.n.01"],
+               children=[the1])
+    the2 = Node(rel="DESCRIPTION", token="", token_index=3, lemma="", pos="DET", senses=["fn.en.the.1"])
+    bag = Node(rel="OBJECT", token="", token_index=4, lemma="", pos="NOUN", senses=["bag.n.01"],
+               children=[the2])
+    hit = Node(rel=REL_ROOT, token="", token_index=2, lemma="", pos="VERB", senses=["hit.v.01"],
+               children=[boy, bag])
+    out = dec.decode_tree(Tree("", hit), preserve_tokens=False)
+    assert out.text == "the boy hit the bag"

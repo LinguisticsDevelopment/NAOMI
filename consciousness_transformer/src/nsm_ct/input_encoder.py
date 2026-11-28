@@ -177,7 +177,6 @@ class ParserInputEncoder(AbstractInputEncoder):
 
     def __init__(self, tokenizer: SimpleTokenizer, grammar_path: Optional[str] = None,
                  meaning_resolver=None, lang: str = "en") -> None:
-        from .meaning import NSMMeaningResolver
         if lang not in ("en", "es"):
             raise ValueError(f"lang must be 'en' or 'es', got {lang!r}")
         self.tokenizer = tokenizer
@@ -186,7 +185,7 @@ class ParserInputEncoder(AbstractInputEncoder):
         self._adapter = None
         self._grammar_path = grammar_path
         self._lang = lang
-        self._resolver = meaning_resolver or NSMMeaningResolver()
+        self._resolver = meaning_resolver
         self._init_adapter()
 
     def _init_adapter(self) -> None:
@@ -385,10 +384,10 @@ class ParserInputEncoder(AbstractInputEncoder):
             return [], [], 0.0
 
     def encode_structured(self, sentence: str) -> Structured:
-        from .thought import build_thought  # local import (avoids cycle)
         tree = self._parse_tree(sentence)
-        if tree is not None:
-            build_thought(sentence, tree, self._resolver)  # attach meaning trees
+        if tree is not None and self._resolver is not None:
+            from .thought import build_thought  # optional legacy meaning attachment
+            build_thought(sentence, tree, self._resolver)
         tokens, roles, depths, meanings = align_structure(sentence, tree)
         return (self.tokenizer.encode_tokens(tokens),
                 [role_id(r) for r in roles], depths, meanings)

@@ -69,3 +69,45 @@ def test_tag_words_merges_lexicon_subtypes():
 def test_capitalized_names_stay_propn_even_if_lexicon_knows_them():
     # "Bill" the name must not become NOUN/VERB via the lexicon.
     assert simple_tag("Bill") == Tag.PROPN
+
+
+def test_cvc_doubling_and_non_doubling_verbs_in_lexicon():
+    for w in ("stopped", "planned", "begged", "punched", "happened", "listened", "clattered", "entered", "engraved"):
+        entry = lexicon_entry(w)
+        assert entry and entry[0][0] == Tag.VERB, (w, entry)
+        assert SubType.PAST_PARTICIPLE in lexicon_subtypes(w, Tag.VERB), w
+
+    for w in ("stopping", "planning", "running", "begging", "happening", "listening"):
+        entry = lexicon_entry(w)
+        assert entry and entry[0][0] == Tag.VERB, (w, entry)
+        assert SubType.PARTICIPLE in lexicon_subtypes(w, Tag.VERB), w
+
+    # Bogus double-consonant forms from the old naive CVC rule must not exist.
+    for bogus in ("happenned", "happenning", "listenned", "listenning", "clatterred", "enterred"):
+        assert lexicon_entry(bogus) is None, bogus
+
+
+def test_sample_words_and_sentence_tagging():
+    from parser.pos_tagger import is_bare_name_token, tag_sentence
+
+    words = tag_sentence("jim ate the bone .")
+    assert [(w.text, w.pos, w.subtypes) for w in words] == [
+        ("jim", Tag.PROPN, []),
+        ("ate", Tag.VERB, [SubType.PAST_PARTICIPLE]),
+        ("the", Tag.DET, []),
+        ("bone", Tag.NOUN, []),
+        (".", Tag.PUNCT, [SubType.TERMINAL]),
+    ]
+    assert is_bare_name_token("jim")
+    assert not is_bare_name_token("stopped")
+    assert not is_bare_name_token("dogs")
+
+    assert simple_tag("punches") == Tag.VERB
+    assert SubType.THIRD_PERSON in lexicon_subtypes("punches", Tag.VERB)
+    assert simple_tag("dogs") == Tag.NOUN
+    assert SubType.PLURAL in lexicon_subtypes("dogs", Tag.NOUN)
+    assert simple_tag("happy") == Tag.ADJ
+    assert simple_tag("quickly") == Tag.ADV
+    assert simple_tag("driest") == Tag.ADJ
+    assert simple_tag("happier") == Tag.ADJ
+

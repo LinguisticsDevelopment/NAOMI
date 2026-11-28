@@ -1,0 +1,127 @@
+{
+ "usvs2": {
+  "fragments": {
+   "by_size": {
+    "2": {
+     "n": 311,
+     "exact": 0.9582,
+     "pairwise": 0.9582
+    },
+    "3": {
+     "n": 2258,
+     "exact": 0.926,
+     "pairwise": 0.9596
+    },
+    "4": {
+     "n": 2256,
+     "exact": 0.8785,
+     "pairwise": 0.9569
+    },
+    "5": {
+     "n": 1848,
+     "exact": 0.7976,
+     "pairwise": 0.9248
+    },
+    "6": {
+     "n": 1656,
+     "exact": 0.7579,
+     "pairwise": 0.9261
+    },
+    "7": {
+     "n": 1222,
+     "exact": 0.7193,
+     "pairwise": 0.9276
+    },
+    "8": {
+     "n": 930,
+     "exact": 0.6161,
+     "pairwise": 0.9002
+    },
+    "9": {
+     "n": 680,
+     "exact": 0.5471,
+     "pairwise": 0.8777
+    },
+    "10": {
+     "n": 492,
+     "exact": 0.4837,
+     "pairwise": 0.8716
+    },
+    "11": {
+     "n": 264,
+     "exact": 0.4318,
+     "pairwise": 0.8544
+    },
+    "12": {
+     "n": 204,
+     "exact": 0.4608,
+     "pairwise": 0.8694
+    },
+    "13": {
+     "n": 121,
+     "exact": 0.4628,
+     "pairwise": 0.8883
+    },
+    "14": {
+     "n": 39,
+     "exact": 0.3846,
+     "pairwise": 0.8453
+    },
+    "15": {
+     "n": 35,
+     "exact": 0.4857,
+     "pairwise": 0.8827
+    }
+   },
+   "all": {
+    "n": 12316,
+    "exact": 0.7679,
+    "pairwise": 0.9286
+   },
+   "by_band": {
+    "2-4": {
+     "n": 4825,
+     "exact": 0.9059,
+     "pairwise": 0.9582
+    },
+    "5-8": {
+     "n": 5656,
+     "exact": 0.7392,
+     "pairwise": 0.9217
+    },
+    "9-12": {
+     "n": 1640,
+     "exact": 0.4988,
+     "pairwise": 0.8711
+    },
+    "13-15": {
+     "n": 195,
+     "exact": 0.4513,
+     "pairwise": 0.8787
+    },
+    "16-30": {
+     "n": 0,
+     "exact": null,
+     "pairwise": null
+    }
+   }
+  },
+  "n_fragments": 12316,
+  "test_split_connected": {
+   "sentences": 393,
+   "exact_order": 0.6539,
+   "heads": 1730,
+   "heads_fully_right": 0.9092,
+   "pairwise_acc": 0.9352,
+   "kendall_distance": 0.0863
+  },
+  "test_split_pieces": {
+   "sentences": 3709,
+   "exact_order": 0.7706,
+   "heads": 12578,
+   "heads_fully_right": 0.9221,
+   "pairwise_acc": 0.9357,
+   "kendall_distance": 0.0654
+  }
+ }
+}

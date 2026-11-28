@@ -32,6 +32,23 @@ from .types import KIND_NAME, REL_ROOT, REL_UNATTACHED, Node, Tree
 NEG = -1.0e9
 TOP_SENSES = 3
 SOURCE_ENCODER = "encoder"
+BEFORE = "before"
+AFTER = "after"
+
+_GRAMMAR_UNLOADED = object()
+_GRAMMAR_CACHE = _GRAMMAR_UNLOADED
+
+
+def default_grammar_table():
+    """Load and cache the grammar OrderTable from ``naomi.grammar`` (or None if unavailable)."""
+    global _GRAMMAR_CACHE
+    if _GRAMMAR_CACHE is _GRAMMAR_UNLOADED:
+        try:
+            from .grammar import derive_order_table, load_grammar
+            _GRAMMAR_CACHE = derive_order_table(load_grammar())
+        except Exception:
+            _GRAMMAR_CACHE = None
+    return _GRAMMAR_CACHE
 
 
 # ----------------------------------------------------------------------------- token info and features
@@ -103,15 +120,28 @@ class FeatureBuilder:
     def __init__(self, usvs, pos_vocab: Dict[str, int], sub_vocab: Dict[str, int], hash_buckets: int = 0):
         self.usvs, self.pos_vocab, self.sub_vocab, self.hash_buckets = usvs, pos_vocab, sub_vocab, hash_buckets
         self.d_axes = len(usvs.axes)
+        try:
+            self._vec_fn = usvs.form_dense
+            self._uses_form = True
+        except AttributeError:
+            self._vec_fn = usvs.sense_dense
+            self._uses_form = False
         self._rows: Dict[tuple, int] = {(): 0}
         self._vecs: List[np.ndarray] = [np.zeros(self.d_axes, dtype=np.float32)]
         self._table: Optional[np.ndarray] = None
 
-    def meaning_row(self, senses: Sequence[str]) -> int:
-        key = tuple(senses[:TOP_SENSES])
+    def meaning_row(self, senses: Sequence[str], subtypes: Sequence[str] = ()) -> int:
+        s_key = tuple(senses[:TOP_SENSES])
+        if not s_key:
+            return 0
+        st_key = tuple(sorted(set(subtypes))) if (self._uses_form and subtypes) else ()
+        key = (s_key, st_key) if st_key else s_key
         r = self._rows.get(key)
         if r is None:
-            vs = [v for v in (self.usvs.sense_dense(s) for s in key) if v is not None]
+            if self._uses_form:
+                vs = [v for v in (self._vec_fn(s, st_key) for s in s_key) if v is not None]
+            else:
+                vs = [v for v in (self._vec_fn(s) for s in s_key) if v is not None]
             if not vs:
                 r = 0
             else:
@@ -127,13 +157,20 @@ class FeatureBuilder:
             self._table = np.stack(self._vecs)
         return self._table
 
+    def vectors(self, row_ids: Sequence[int]) -> np.ndarray:
+        """Dense meaning vectors for the given row indices without forcing a full-table stack."""
+        if self._table is not None and len(self._table) == len(self._vecs):
+            return self._table[row_ids]
+        return np.stack([self._vecs[int(i)] for i in row_ids])
+
     def build(self, infos: Sequence[TokenInfo]) -> Feats:
         unk_p = self.pos_vocab.get(None, 0)
         return Feats(
             pos=np.array([self.pos_vocab.get(t.pos, unk_p) for t in infos], dtype=np.int64),
             subs=[[self.sub_vocab[s] for s in t.subtypes if s in self.sub_vocab] for t in infos],
-            meaning=np.array([self.meaning_row(t.senses) if t.is_node and t.kind != KIND_NAME else 0 for t in infos],
-                             dtype=np.int64),
+            meaning=np.array(
+                [self.meaning_row(t.senses, t.subtypes) if t.is_node and t.kind != KIND_NAME else 0 for t in infos],
+                dtype=np.int64),
             name=np.array([float(t.kind == KIND_NAME) for t in infos], dtype=np.float32),
             node=np.array([t.is_node for t in infos], dtype=bool),
             hashed=np.array([hash_bucket(t.token, self.hash_buckets) for t in infos], dtype=np.int64))
@@ -224,11 +261,12 @@ class EncoderNet(nn.Module):
         return self.rel_out(torch.cat([d, hs, d * hs], -1))
 
 
-def collate(items: Sequence[Feats], table: np.ndarray, n_sub: int):
+def collate(items: Sequence[Feats], table, n_sub: int):
     B, T = len(items), max(len(f.pos) for f in items)
+    d_axes = table.d_axes if isinstance(table, FeatureBuilder) else table.shape[1]
     pos = np.zeros((B, T), dtype=np.int64)
     subs = np.zeros((B, T, max(n_sub, 1)), dtype=np.float32)
-    mean = np.zeros((B, T, table.shape[1]), dtype=np.float32)
+    mean = np.zeros((B, T, d_axes), dtype=np.float32)
     name = np.zeros((B, T), dtype=np.float32)
     node = np.zeros((B, T), dtype=bool)
     hashed = np.zeros((B, T), dtype=np.int64)
@@ -236,7 +274,7 @@ def collate(items: Sequence[Feats], table: np.ndarray, n_sub: int):
     for b, f in enumerate(items):
         n = len(f.pos)
         pos[b, :n], name[b, :n], node[b, :n], hashed[b, :n], lens[b] = f.pos, f.name, f.node, f.hashed, n
-        mean[b, :n] = table[f.meaning]
+        mean[b, :n] = table.vectors(f.meaning) if isinstance(table, FeatureBuilder) else table[f.meaning]
         for t, ids in enumerate(f.subs):
             subs[b, t, ids] = 1.0
     return {"pos": torch.from_numpy(pos), "subs": torch.from_numpy(subs), "meaning": torch.from_numpy(mean),
@@ -370,41 +408,108 @@ class Proposal:
     rels: Dict[int, str]
 
 
+def checkpoint_d_axes(ck: dict) -> Optional[int]:
+    """Return the USVS axis count expected by a saved EncoderNet checkpoint, if present."""
+    w = ck.get("state", {}).get("mean.weight")
+    return int(w.shape[1]) if isinstance(w, torch.Tensor) and w.ndim == 2 else None
+
+
+def checkpoint_is_compatible(path: str, usvs=None) -> bool:
+    """True iff checkpoint at ``path`` matches ``len(usvs.axes)`` and can be loaded."""
+    try:
+        ck = torch.load(path, map_location="cpu", weights_only=False)
+        d = checkpoint_d_axes(ck)
+        if d is None:
+            return False
+        if usvs is None:
+            from .reader import _sense_space
+            usvs = _sense_space()
+        return d == len(usvs.axes)
+    except Exception:
+        return False
+
+
+def _compile_grammar(table, rel_labels: Sequence[str], use_projection: bool = True) -> Optional[Dict[Tuple[str, str, str], np.ndarray]]:
+    """Precompute licensed (head_pos, dep_pos, side) -> bool mask [n_rel] from an OrderTable."""
+    if table is None:
+        return None
+    proj: Dict[str, set] = {c: {c} | set(vs) for c, vs in table.lift.items()}
+    if use_projection:
+        for e in table.entries:
+            proj.setdefault(e.head, {e.head})
+            if e.head != e.dep and e.rel != "COORDINATION":
+                proj[e.head].add(e.result)
+            proj.setdefault(e.result, {e.result})
+        changed = True
+        while changed:
+            changed = False
+            for c, rs in list(proj.items()):
+                for r in list(rs):
+                    for w in proj.get(r, ()):
+                        if w not in rs:
+                            rs.add(w)
+                            changed = True
+    rel_idx = {r: i for i, r in enumerate(rel_labels)}
+    n_rel = len(rel_labels)
+    masks: Dict[Tuple[str, str, str], np.ndarray] = {}
+    by_pos = {pos: proj.get(cat, {cat}) for pos, cat in table.tag_to_cat.items()}
+    for hp, hcats in by_pos.items():
+        for dp, dcats in by_pos.items():
+            for side in (BEFORE, AFTER):
+                m = np.zeros(n_rel, dtype=bool)
+                for e in table.entries:
+                    if e.side == side and e.head in hcats and e.dep in dcats:
+                        ri = rel_idx.get(e.rel)
+                        if ri is not None:
+                            m[ri] = True
+                if m.any():
+                    masks[(hp, dp, side)] = m
+    return masks
+
+
 # ----------------------------------------------------------------------------- the encoder
 class NaomiEncoder:
-    """Checkpoint-backed encoder. ``usvs`` is the extended 614-axis space (``naomi.reader._sense_space()``)."""
+    """Checkpoint-backed encoder. ``usvs`` is the active USVS space (``naomi.reader._sense_space()``)."""
 
-    def __init__(self, net: EncoderNet, rel_labels: List[str], builder: FeatureBuilder, config: dict):
+    def __init__(self, net: EncoderNet, rel_labels: List[str], builder: FeatureBuilder, config: dict,
+                 grammar=None, grammar_weight: float = 0.0):
         self.net, self.rel_labels, self.builder, self.config = net.eval(), rel_labels, builder, config
         self.n_sub = len(builder.sub_vocab)
         self._root_rel = rel_labels.index(REL_ROOT)
         self._reader: Optional[Reader] = None
+        self.grammar = default_grammar_table() if grammar is None else (None if grammar is False else grammar)
+        self.grammar_weight = float(grammar_weight)
+        self._grammar_masks = _compile_grammar(self.grammar, rel_labels)
 
     @classmethod
-    def load(cls, path: str, usvs=None) -> "NaomiEncoder":
+    def load(cls, path: str, usvs=None, grammar=None, grammar_weight: float = 0.0) -> "NaomiEncoder":
         ck = torch.load(path, map_location="cpu", weights_only=False)
         cfg = ck["config"]
         if usvs is None:
             from .reader import _sense_space
             usvs = _sense_space()
+        d_ck = checkpoint_d_axes(ck)
+        if d_ck is not None and d_ck != len(usvs.axes):
+            raise ValueError(f"checkpoint d_axes={d_ck} != usvs axes={len(usvs.axes)}")
         net = EncoderNet(len(ck["pos_vocab"]), len(ck["sub_vocab"]), len(ck["rel_labels"]), len(usvs.axes), **cfg)
         net.load_state_dict(ck["state"])
         return cls(net, ck["rel_labels"], FeatureBuilder(usvs, ck["pos_vocab"], ck["sub_vocab"],
-                                                         cfg.get("hash_buckets", 0)), cfg)
+                                                         cfg.get("hash_buckets", 0)),
+                   cfg, grammar=grammar, grammar_weight=grammar_weight)
 
     # -- scores ---------------------------------------------------------------
     @torch.no_grad()
     def arc_logprobs(self, infos: Sequence[TokenInfo]):
         """-> (H, logp [T, T+1] numpy with disallowed slots at NEG, feats). Rows of punctuation are meaningless."""
         f = self.builder.build(infos)
-        b = collate([f], self.builder.table, self.n_sub)
+        b = collate([f], self.builder, self.n_sub)
         H = self.net.encode(b["pos"], b["subs"], b["meaning"], b["name"], b["hashed"], b["lengths"])
         s = self.net.arc_scores(H)
         s = s.masked_fill(~head_mask(b["node"]), NEG)
         return H, F.log_softmax(s, -1)[0].numpy(), f
 
     @torch.no_grad()
-    def _rels(self, H, pairs: List[Tuple[int, int]]):
+    def _rels(self, H, pairs: List[Tuple[int, int]], infos: Optional[Sequence[TokenInfo]] = None):
         """pairs (dep position, head slot) -> (best non-ROOT label ids or ROOT for slot 0, log-prob of that)."""
         if not pairs:
             return [], []
@@ -414,6 +519,14 @@ class NaomiEncoder:
         lp = F.log_softmax(lg, -1)
         roots = hd == 0
         lg2 = lg.clone()
+        if infos is not None and self._grammar_masks and self.grammar_weight:
+            for k, (di, hs) in enumerate(pairs):
+                if hs > 0:
+                    hi = hs - 1
+                    side = BEFORE if di < hi else AFTER
+                    m = self._grammar_masks.get((infos[hi].pos, infos[di].pos, side))
+                    if m is not None:
+                        lg2[k, torch.from_numpy(m)] += self.grammar_weight
         lg2[:, self._root_rel] = NEG
         lg2[roots] = NEG
         lg2[roots, self._root_rel] = 0.0
@@ -425,10 +538,16 @@ class NaomiEncoder:
         nodes = [i for i, t in enumerate(infos) if t.is_node]
         W = np.full((len(nodes) + 1, len(nodes) + 1), NEG)
         slot = {i: k + 1 for k, i in enumerate(nodes)}
+        use_g = bool(self._grammar_masks and self.grammar_weight)
         for d_i, i in enumerate(nodes):
             W[0, d_i + 1] = logp[i, 0]
             for j in nodes:
-                W[slot[j], d_i + 1] = logp[i, j + 1]
+                s = logp[i, j + 1]
+                if use_g and i != j and s > NEG / 2:
+                    side = BEFORE if i < j else AFTER
+                    if (infos[j].pos, infos[i].pos, side) in self._grammar_masks:
+                        s += self.grammar_weight
+                W[slot[j], d_i + 1] = s
         for i, col in (forced or {}).items():     # col in head convention: 0 = ROOT, j+1 = token j
             k, hslot = slot[i], (0 if col == 0 else slot[col - 1])
             keep = W[hslot, k]
@@ -444,7 +563,7 @@ class NaomiEncoder:
 
     def _finish(self, sentence, infos, H, heads, headscore) -> Proposal:
         order = sorted(heads)
-        ids, lps = self._rels(H, [(i, heads[i]) for i in order])
+        ids, lps = self._rels(H, [(i, heads[i]) for i in order], infos)
         rels = {i: self.rel_labels[k] for i, k in zip(order, ids)}
         return Proposal(build_tree(sentence, infos, heads, rels), headscore + float(sum(lps)), heads, rels)
 

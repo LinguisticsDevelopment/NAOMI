@@ -1,97 +1,75 @@
-"""Memory-only tests (storage, layers, sense reuse, handles). No answering."""
+"""Tests for the USVS tree-web Memory (no TPR matrix collapse, clean clear, contextual WSD, graph paths)."""
+
+from __future__ import annotations
+
 import numpy as np
 import pytest
 
-from naomi.memory import Memory
-from naomi.tree import compact
-from naomi.types import Node, Tree
+from naomi.memory import Memory, WEB_CONCEPT, WEB_OPERATOR, WEB_REFERENT
+from naomi.reader import Reader, make_node
+from naomi.types import REL_ROOT, Tree
 
 
-def N(rel, lemma, token=None, senses=None, kind="word", children=None, idx=0):
-    return Node(rel=rel, token=token or lemma, token_index=idx, lemma=lemma, pos="X", kind=kind,
-                senses=list(senses or []), children=list(children or []))
+@pytest.fixture(scope="module")
+def reader():
+    return Reader(use_encoder=False)
 
 
-def C(pred, args, ptoken=None, extra_children=None):
-    """args: (rel, lemma[, senses]) tuples -> a one-level Tree."""
-    kids = [N(a[0], a[1], senses=a[2] if len(a) > 2 else None, idx=i + 1) for i, a in enumerate(args)]
-    return Tree("s", N("ROOT", pred, ptoken, children=kids + list(extra_children or [])))
+def test_tree_web_stores_referents_concepts_operators_and_prunes_cleanly(reader):
+    mem = Memory()
+    t1 = reader.read("jim walked to the house .").tree
+    t2 = reader.read("jim did not like the bank .").tree
+    n1 = mem.store(t1, layer="current")
+    n2 = mem.store(t2, layer="short_term")
+
+    st = mem.stats()
+    assert st["trees"] == 2
+    assert st["by_layer"]["current"] == 1 and st["by_layer"]["short_term"] == 1
+    assert st["node_kinds"][WEB_REFERENT] >= 1
+    assert st["node_kinds"][WEB_CONCEPT] >= 2
+    assert st["node_kinds"][WEB_OPERATOR] >= 1
+    assert st["edges"] > 0
+
+    # Shared REFERENT connects episodes across layers cleanly without collapse
+    jim_eps = mem.referent_trees("jim")
+    assert [e.nid for e in jim_eps] == [n1, n2]
+    assert mem.find_paths("R:jim", f"C:{jim_eps[1].tree.root.sense}")
+
+    # Clearing one layer prunes its edges/orphan nodes while preserving other layers
+    mem.clear("short_term")
+    assert mem.stats()["trees"] == 1
+    assert len(mem.referent_trees("jim")) == 1
+
+    # Clearing all leaves zero orphan nodes and zero dangling edges
+    mem.clear()
+    st_empty = mem.stats()
+    assert st_empty["trees"] == 0 and st_empty["nodes"] == 0 and st_empty["edges"] == 0
 
 
-def test_store_and_stats():
-    m = Memory()
-    m.store(C("eat", [("SUBJECT", "dog"), ("OBJECT", "bone")], ptoken="ate"))
-    m.store(C("sleep", [("SUBJECT", "cat"), ("PLACE", "kitchen")]))
-    assert len(m.trees()) == 2 and m.stats()["trees"] == 2
-    assert [c.rel for c in m.trees()[0].tree.root.children] == ["SUBJECT", "OBJECT"]
-    assert "ate" in m.dump()
+def test_usvs_retrieval_respects_antonyms_and_referents(reader):
+    mem = Memory()
+    t_hap = reader.read("mary is happy .").tree
+    t_unh = reader.read("mary is unhappy .").tree
+    t_jim = reader.read("jim is happy .").tree
+
+    id_h = mem.store(t_hap)
+    id_u = mem.store(t_unh)
+    id_j = mem.store(t_jim)
+
+    ranked = mem.similar(t_hap, k=3)
+    top_ids = [s.nid for s, _ in ranked]
+    assert top_ids[0] == id_h
+    assert top_ids.index(id_j) < top_ids.index(id_u) or ranked[0][1] > ranked[2][1]
+    scores = {s.nid: sc for s, sc in ranked}
+    assert scores[id_h] > scores[id_j] > scores[id_u]
 
 
-def test_negator_is_just_a_node_and_changes_the_handle():
-    m = Memory()
-    plain = C("eat", [("SUBJECT", "dog"), ("OBJECT", "bone")])
-    neg = C("eat", [("SUBJECT", "dog"), ("OBJECT", "bone"), ("SPECIFICATION", "not")])
-    assert not np.allclose(m.handle_of(plain), m.handle_of(neg))
-    m.store(neg)
-    assert "not" in m.dump()
-
-
-def test_nesting_changes_the_handle():
-    m = Memory()
-    flat = C("saw", [("SUBJECT", "king"), ("DESCRIPTION", "the")])
-    nested = C("saw", [("SUBJECT", "king")])
-    nested.root.children[0].children.append(N("DESCRIPTION", "the", idx=9))
-    assert not np.allclose(m.handle_of(flat), m.handle_of(nested))
-
-
-def test_referent_vs_concept_from_kind_only():
-    m = Memory()
-    m.store(C("see", [("SUBJECT", "he"), ("OBJECT", "jim")]))
-    kinds = m.stats()["node_kinds"]
-    assert kinds.get("CONCEPT", 0) >= 3 and kinds.get("REFERENT", 0) == 0
-    t = C("see", [("SUBJECT", "jim")])
-    t.root.children[0].kind = "name"
-    m2 = Memory()
-    m2.store(t)
-    assert m2.stats()["node_kinds"].get("REFERENT", 0) == 1
-
-
-def test_layers():
-    m = Memory()
-    m.store(C("eat", [("SUBJECT", "dog"), ("OBJECT", "bone")]), layer="long_term")
-    assert len(m.trees("long_term")) == 1 and len(m.trees("current")) == 0
-    m2 = Memory()
-    m2.store(C("eat", [("SUBJECT", "dog"), ("OBJECT", "bone")]))
-    assert len(m2.trees("long_term")) == 0
-    assert m2.consolidate() == 1
-    assert len(m2.trees("long_term")) == 1 and len(m2.trees("current")) == 0
-    with pytest.raises(ValueError):
-        m2.store(C("eat", [("SUBJECT", "dog")]), layer="bogus")
-    m2.clear("long_term")
-    assert m2.stats()["trees"] == 0
-    assert "long_term" not in m2.dump()
-
-
-def test_sense_reuse():
-    m = Memory()
-    m.store(C("see", [("SUBJECT", "man", ["man.n.01"]), ("OBJECT", "bank", ["bank.n.02", "bank.n.01"])]))
-    m.store(C("see", [("SUBJECT", "woman", ["woman.n.01"]), ("OBJECT", "bank", ["bank.n.01", "bank.n.02"])]))
-    senses = [[n for n in c.tree.root.children if n.rel == "OBJECT"][0].sense for c in m.trees()]
-    assert senses == ["bank.n.02", "bank.n.02"]
-    m.store(C("go", [("SUBJECT", "zorp")]))
-    assert m.trees()[-1].tree.root.children[0].sense is None
-    assert "reuse_lemma_sense" in str(m.trees()[1].provenance)
-
-
-def test_handles():
-    m = Memory()
-    t1 = C("eat", [("SUBJECT", "dog"), ("OBJECT", "bone")], ptoken="eat")
-    t2 = C("eat", [("SUBJECT", "dog"), ("OBJECT", "bone")], ptoken="ate")
-    h1, h1b, h2 = m.handle_of(t1), m.handle_of(t1), m.handle_of(t2)
-    assert np.array_equal(h1, h1b) and np.array_equal(h1, h2)
-    q = C("eat", [("SUBJECT", "dog")])
-    assert np.linalg.norm(m.handle_of(q)) > 0
-    m.store(t1)
-    assert np.allclose(m.trees()[0].handle, h1)
-    top = m.similar(m.handle_of(t2), k=1)
-    assert top[0][1] > 0.99
+def test_consolidate_moves_layer_and_updates_edges(reader):
+    mem = Memory()
+    t = reader.read("the dog ate the bone .").tree
+    mem.store(t, layer="current")
+    moved = mem.consolidate("current", "long_term")
+    assert moved == 1
+    assert mem.stats()["by_layer"]["current"] == 0
+    assert mem.stats()["by_layer"]["long_term"] == 1
+    assert all(e.layer == "long_term" for e in mem.edges)

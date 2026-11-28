@@ -490,7 +490,7 @@ def score_pair(reference: Tree, candidate: Tree, usvs, best_candidate: bool = Fa
             continue
         m = meaning[id(r)]
         n2r += sp.norm2(r, m.sa)
-        credit[id(r)] = credit[("c", id(c))] = m.sim
+        credit[id(r)] = credit[("c", id(c))] = max(0.0, m.sim)
         if _heads_aligned(r, c, rp, cp, match) and r.rel == c.rel:
             good.add(id(r))
             good.add(("c", id(c)))

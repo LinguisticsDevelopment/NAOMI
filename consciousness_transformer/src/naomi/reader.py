@@ -7,8 +7,8 @@ exactly like the corpus pipeline, (2) runs the parser under a wall-clock cap, (3
 from ALL of its hypothesis-graph edges (``naomi.tree.attach_graph``: language-neutral traversal,
 the grammar's edge types become the relation labels, anything unattached is marked UNATTACHED and
 diagnosed, never repaired), (4) fills lemma / candidate senses (single seam: ``sense_candidates``),
-(5) falls back to the frozen v6 encoder's old-style clauses, converted as far as they go and marked
-``encoder_v6_legacy``, (6) caches.
+(5) falls back to the stage-A learned encoder (``naomi.encoder.NaomiEncoder``, marked ``encoder``),
+(6) caches.
 """
 
 from __future__ import annotations
@@ -22,13 +22,16 @@ from functools import lru_cache
 from pathlib import Path
 from typing import Dict, List, Optional, Tuple
 
-from .tree import ROOT_TOKEN, attach_graph, tree_from_dict, tree_to_dict, walk
-from .types import (KIND_NAME, KIND_WORD, REL_ROOT, REL_UNATTACHED, SOURCE_LEGACY, SOURCE_NONE,
-                    SOURCE_PARSER, ClauseTree, Filler, Node, ReadResult, Tree)
+from .tree import ROOT_TOKEN, attach_graph, tree_from_dict, tree_to_dict
+from .types import (KIND_NAME, KIND_WORD, REL_ROOT, REL_UNATTACHED, SOURCE_NONE,
+                    SOURCE_PARSER, Node, ReadResult, Tree)
 
 CT_DIR = Path(__file__).resolve().parents[2]  # .../consciousness_transformer
 
 PARSER_MAX_HYPOTHESES = 4000
+DEFAULT_ENCODER_CKPT = "runs/naomi_encoder/usvs2_best.pt"
+FALLBACK_ENCODER_CKPT = "runs/naomi_encoder/main_best.pt"
+SOURCE_ENCODER = "encoder"
 # tagger categories (the pipeline's own UPOS names) -> WordNet part-of-speech letters (lexicon access)
 _WN_POS = {"NOUN": "n", "VERB": "v", "ADJ": "a", "ADV": "r"}
 # tagger categories whose tokens are names: variables with no meaning point (owner: numerals too, for now)
@@ -43,7 +46,7 @@ class _ParserTimeout(Exception):
 
 def normalize(text: str) -> str:
     """Lowercase + whitespace/punctuation tokenisation, exactly the corpus pipeline's."""
-    from nsm_ct.corpus import _tokenize_words
+    from nsm_ct.corpus_text import _tokenize_words
     return " ".join(_tokenize_words(text))
 
 
@@ -122,7 +125,7 @@ def synthetic_root() -> Node:
 
 
 class Reader:
-    def __init__(self, lang: str = "en", encoder_ckpt: str = "runs/arms/v6_all_hard_seed0.pt",
+    def __init__(self, lang: str = "en", encoder_ckpt: str = DEFAULT_ENCODER_CKPT,
                  parser_seconds: float = 5.0, cache_path: Optional[str] = None,
                  use_parser: bool = True, use_encoder: bool = True):
         self.lang = lang
@@ -131,8 +134,7 @@ class Reader:
         self.use_parser, self.use_encoder = use_parser, use_encoder
         self.cache_path = self._resolve(cache_path) if cache_path else None
         self._parser = None
-        self._usvs = None
-        self._enc = None  # (model, ckpt, em)
+        self._enc = None
         self._cache: Dict[str, dict] = {}
         if self.cache_path and self.cache_path.exists():
             self._load_cache()
@@ -173,27 +175,25 @@ class Reader:
     def _get_parser(self):
         if self._parser is None:
             from nsm_ct.input_encoder import ParserInputEncoder
-            from nsm_ct.nsm_primes import PRIME_NAMES
             from nsm_ct.structure import PARSE_LABELS
             from nsm_ct.tokenizer import SimpleTokenizer
-            tok = SimpleTokenizer.build([], extra_tokens=list(PRIME_NAMES) + PARSE_LABELS)
+            tok = SimpleTokenizer.build([], extra_tokens=list(PARSE_LABELS))
             self._parser = ParserInputEncoder(tok, lang=self.lang)
         return self._parser
 
     def _get_encoder(self):
         if self._enc is None:
-            import torch
-            from nsm_ct import encoder_model as em
-            from nsm_ct.ground.usvs import load_usvs
-            torch.set_num_threads(1)  # oversubscribed threads make beam decode ~10x slower here
-            ckpt = torch.load(str(self.encoder_ckpt), map_location="cpu", weights_only=False)
-            model = em.EncoderModel(ckpt["pos_vocab"], ckpt["role_vocab"], d_axes=ckpt["d_axes"],
-                                    hash_buckets=ckpt["hash_buckets"], d_model=ckpt["d_model"],
-                                    controller_hidden=ckpt["d_model"])
-            model.load_state_dict(ckpt["model_state"])
-            model.eval()
-            self._usvs = load_usvs(str(CT_DIR / "data" / "usvs"), extended=False)  # v6 encoder was trained on the 607 base axes
-            self._enc = (model, ckpt, em)
+            from .encoder import NaomiEncoder, checkpoint_is_compatible
+            usvs = _sense_space()
+            candidates = [self.encoder_ckpt]
+            fb = self._resolve(FALLBACK_ENCODER_CKPT)
+            if self.encoder_ckpt == self._resolve(DEFAULT_ENCODER_CKPT) and fb != self.encoder_ckpt:
+                candidates.append(fb)
+            for path in candidates:
+                if path.exists() and checkpoint_is_compatible(str(path), usvs):
+                    self._enc = NaomiEncoder.load(str(path), usvs=usvs)
+                    return self._enc
+            raise FileNotFoundError(f"no compatible encoder checkpoint found in {[str(p) for p in candidates]}")
         return self._enc
 
     def tag_full(self, norm: str) -> Tuple[List[str], List[str], List[List[str]]]:
@@ -258,75 +258,7 @@ class Reader:
                                lambda i: pos[i] == _PUNCT_POS)
         return Tree(sentence=sentence, root=root, source=SOURCE_PARSER, diagnostics=diags + d)
 
-    # ---- encoder path (legacy format) --------------------------------------
-    def _legacy_clauses(self, norm: str, tokens: List[str]) -> List[ClauseTree]:
-        model, ckpt, em = self._get_encoder()
-        sc = [{"index": i, "token": t, "sense_candidates": list(c)}
-              for i, t in enumerate(tokens) for c in [self._usvs.senses_of(t)] if c]
-        pos = self.tag(norm)[1]
-        rec = {"text": norm, "tokens": tokens, "pos": pos, "token_sense_candidates": sc}
-        feats = em.build_features(rec, self._usvs, ckpt["pos_vocab"], ckpt["hash_buckets"])
-        forest = em.beam_decode(model, feats, beam_width=8, k=8, policy="model")
-        out = []
-        for cl in (forest[0] if forest else {"clauses": []}).get("clauses", []):
-            pi = cl.get("predicate", {}).get("token_index")
-            if pi is None or not (0 <= pi < len(tokens)):
-                continue
-            c = ClauseTree(predicate=Filler("PREDICATE", tokens[pi], tokens[pi], pi))
-            for r in cl.get("roles", []):
-                ai = r.get("token_index")
-                if ai is not None and 0 <= ai < len(tokens):
-                    c.args.append(Filler(str(r.get("relation", "ARG")).upper(), tokens[ai], tokens[ai], ai))
-            out.append(c)
-        return out
-
-    @staticmethod
-    def legacy_to_tree(sentence: str, clauses: List[ClauseTree], tokens: List[str], pos: List[str],
-                       subs: List[List[str]], lang: str = "en") -> Optional[Tree]:
-        """Old clauses -> Tree as far as they go: tokens the encoder placed become nodes (first
-        clause predicate = root, later predicates and every token it did not place hang from the
-        root as UNATTACHED; args keep their OLD role labels, which is why source is legacy)."""
-        if not clauses:
-            return None
-        placed: Dict[int, Node] = {}
-        diags: List[dict] = []
-
-        def node(rel: str, i: int) -> Node:
-            return make_node(rel, tokens[i], i, pos[i], None, subs[i], lang)
-
-        root = None
-        for ci, c in enumerate(clauses):
-            pi = c.predicate.token_index
-            if pos[pi] == _PUNCT_POS:
-                continue
-            if pi in placed:
-                diags.append({"kind": "extra_edge", "type": REL_UNATTACHED, "index": pi, "token": tokens[pi]})
-                continue
-            pn = node(REL_ROOT if root is None else REL_UNATTACHED, pi)
-            placed[pi] = pn
-            if root is None:
-                root = pn
-            else:
-                root.children.append(pn)
-            for a in c.args:
-                if pos[a.token_index] == _PUNCT_POS:
-                    continue
-                if a.token_index in placed:
-                    diags.append({"kind": "extra_edge", "type": a.role, "index": a.token_index,
-                                  "token": a.token})
-                    continue
-                an = node(a.role, a.token_index)
-                placed[a.token_index] = an
-                pn.children.append(an)
-        for i in range(len(tokens)):
-            if i not in placed and pos[i] != _PUNCT_POS:
-                root.children.append(node(REL_UNATTACHED, i))
-                diags.append({"kind": "unattached_token", "index": i, "token": tokens[i], "pos": pos[i]})
-        for n, _d, _p in walk(root):
-            n.children.sort(key=lambda x: x.token_index)
-        return Tree(sentence=sentence, root=root, source=SOURCE_LEGACY, diagnostics=diags)
-
-    # ---- public ------------------------------------------------------------
+    # ---- encoder path / public ---------------------------------------------
     def _cached_tree(self, kind: str, sentence: str, build) -> Optional[Tree]:
         key = f"{kind}|{sentence}"
         if key not in self._cache:
@@ -344,23 +276,33 @@ class Reader:
         return ReadResult(sentence=sentence, tree=t, source=SOURCE_PARSER, seconds=time.perf_counter() - t0)
 
     def read_encoder(self, sentence: str, sentence_index=None) -> ReadResult:
-        """Legacy encoder-only reading (v6 old-format clauses converted to a Tree)."""
+        """Stage-A learned encoder reading (single-root Tree with all non-PUNCT tokens)."""
         def build():
+            enc = self._get_encoder()
             norm = normalize(sentence)
             tokens, pos, subs = self.tag_full(norm)
-            try:
-                cl = self._legacy_clauses(norm, tokens)
-            except Exception:
-                cl = []
-            return self.legacy_to_tree(sentence, cl, tokens, pos, subs, self.lang)
+            from .encoder import TokenInfo
+            infos = []
+            for i, t in enumerate(tokens):
+                if pos[i] == _PUNCT_POS:
+                    infos.append(TokenInfo(t, pos[i], list(subs[i]), KIND_WORD, [], t))
+                else:
+                    n = make_node(REL_UNATTACHED, t, i, pos[i], None, subs[i], self.lang)
+                    infos.append(TokenInfo(t, pos[i], list(subs[i]), n.kind, list(n.senses), n.lemma))
+            if not any(inf.is_node for inf in infos):
+                return None
+            return enc.decode_infos(sentence, infos)[0].tree
         t0 = time.perf_counter()
-        t = self._cached_tree("tl2", sentence, build)
+        try:
+            t = self._cached_tree("te2", sentence, build)
+        except Exception:
+            t = None
         if t is None:
             return ReadResult(sentence=sentence, source=SOURCE_NONE, seconds=time.perf_counter() - t0)
-        return ReadResult(sentence=sentence, tree=t, source=SOURCE_LEGACY, seconds=time.perf_counter() - t0)
+        return ReadResult(sentence=sentence, tree=t, source=SOURCE_ENCODER, seconds=time.perf_counter() - t0)
 
     def read(self, sentence: str, sentence_index=None) -> ReadResult:
-        """Parser tree; the legacy encoder's converted tree if the parser fails."""
+        """Parser tree; the stage-A encoder's tree if the parser fails."""
         if self.use_parser:
             rr = self.read_parser(sentence, sentence_index)
             if rr is not None:

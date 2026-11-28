@@ -23,8 +23,8 @@ from .types import REL_ROOT, REL_UNATTACHED, Tree
 
 CT_DIR = Path(__file__).resolve().parents[2]
 DEFAULT_ATTESTED = CT_DIR / "runs" / "naomi_orderer" / "attested_configs.json"
-DEFAULT_ORDERER = CT_DIR / "runs" / "naomi_orderer" / "large_best.pt"
-DEFAULT_ENCODER = CT_DIR / "runs" / "naomi_encoder" / "main_best.pt"
+DEFAULT_ORDERER = CT_DIR / "runs" / "naomi_orderer" / "usvs2_best.pt"
+DEFAULT_ENCODER = CT_DIR / "runs" / "naomi_encoder" / "usvs2_best.pt"
 BEFORE, AFTER = "before", "after"
 
 
@@ -98,7 +98,7 @@ def attested_from_items(items, classes: set) -> Counter:
 class GrammarLicense:
     def __init__(self, table=None):
         if table is None:
-            from .decoder import derive_order_table, load_grammar
+            from .grammar import derive_order_table, load_grammar
             table = derive_order_table(load_grammar())
         self.table = table
 

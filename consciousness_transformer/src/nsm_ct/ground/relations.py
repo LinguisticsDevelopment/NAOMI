@@ -1,138 +1,138 @@
-"""The unified relation store — every source of signal (M19.0).
-
-M17/M18 used five relations (gloss-DEFINES, hypernym, synonym, antonym). M19 treats
-*every* WordNet relationship as signal about the geometry of meaning, so this store
-carries them all in one typed structure: the word-word relations (synonym, antonym,
-similar-to, hypernym, meronym, derivational, verb-group) plus the two *feature*
-relations that name axes directly — ``lexname`` (44 coarse categories) and
-``attribute`` (the noun dimension an adjective is a value of, e.g. hot->temperature).
-
-This is the single substrate the axis discovery (M19.1), placement (M19.2), and
-dictionary reconstruction (M19.4) all read from. Every field is interpretable;
-nothing here is an opaque embedding.
-"""
+"""WordNet synset-graph extraction and tiered relation stores for USVS v2."""
 
 from __future__ import annotations
 
-from collections import Counter
-from dataclasses import dataclass, field
-from typing import Dict, FrozenSet, List, Tuple
+import random
+from dataclasses import dataclass
+from typing import Dict, List, Optional, Sequence, Tuple
 
-from ..wordnet import (
-    also_sees,
-    antonyms,
-    attributes,
-    causes,
-    derivationally_related,
-    domains,
-    entailments,
-    hypernyms,
-    lexname,
-    meronyms,
-    pertainyms,
-    senses,
-    similar_tos,
-    synonyms,
-    verb_groups,
-)
-from .definition_graph import content_words
+import numpy as np
 
-# Word-word relation types carried as symmetric/directed pair sets.
-WORD_RELATIONS = ("synonym", "antonym", "similar", "is_a", "meronym", "derivational", "verb_group", "pertainym", "entailment", "cause", "also_see")
-
-
-def _lemma_head(name: str) -> str:
-    """``canine.n.02`` -> ``canine``; ``domestic_animal`` -> ``domestic_animal``."""
-    return name.split(".")[0]
+ANTONYM_TIERS = ("direct", "satellite_head", "satellite_satellite")
+DEFAULT_ANTONYM_TIERS = ("direct", "satellite_head")
 
 
 @dataclass
-class RelationGraph:
-    """All relational signal over a vocabulary, one typed store."""
+class SynsetGraph:
+    """Full WordNet synset graph with deterministic sorted synset indices."""
 
-    gloss: Dict[str, str] = field(default_factory=dict)
-    content: Dict[str, List[str]] = field(default_factory=dict)          # DEFINES (definition words)
-    synonym: Dict[str, List[str]] = field(default_factory=dict)
-    antonym: Dict[str, List[str]] = field(default_factory=dict)
-    similar: Dict[str, List[str]] = field(default_factory=dict)          # adj near-synonym clusters
-    is_a: Dict[str, List[str]] = field(default_factory=dict)             # hypernyms
-    meronym: Dict[str, List[str]] = field(default_factory=dict)
-    derivational: Dict[str, List[str]] = field(default_factory=dict)
-    verb_group: Dict[str, List[str]] = field(default_factory=dict)
-    pertainym: Dict[str, List[str]] = field(default_factory=dict)
-    entailment: Dict[str, List[str]] = field(default_factory=dict)
-    cause: Dict[str, List[str]] = field(default_factory=dict)
-    also_see: Dict[str, List[str]] = field(default_factory=dict)
-    domain: Dict[str, List[str]] = field(default_factory=dict)
-    lexname: Dict[str, str] = field(default_factory=dict)                # one of 44 categories
-    attribute: Dict[str, List[str]] = field(default_factory=dict)        # adj -> noun dimension(s)
+    all_ss: List
+    sids: List[str]
+    sidx: Dict[str, int]
+    edges: Dict[str, np.ndarray]  # keys: hyp, similar, also, attr, ant
 
-    @classmethod
-    def build(cls, words) -> "RelationGraph":
-        g = cls()
-        for raw in words:
-            w = raw.lower().strip()
-            if not w or w in g.gloss:
-                continue
-            ss = senses(w)
-            if not ss:
-                continue
-            g.gloss[w] = ss[0]["gloss"]
-            g.content[w] = content_words(ss[0]["gloss"], drop=frozenset({w}))
-            g.synonym[w] = [s.lower() for s in synonyms(w)]
-            g.antonym[w] = [a.lower() for a in antonyms(w)]
-            g.similar[w] = [s.lower() for s in similar_tos(w)]
-            g.is_a[w] = [_lemma_head(h) for h in ss[0]["hypernyms"]]
-            g.meronym[w] = [m.lower() for m in meronyms(w)]
-            g.derivational[w] = [d.lower() for d in derivationally_related(w)]
-            g.verb_group[w] = [v.lower() for v in verb_groups(w)]
-            g.pertainym[w] = [p.lower() for p in pertainyms(w)]
-            g.entailment[w] = [e.lower() for e in entailments(w)]
-            g.cause[w] = [c.lower() for c in causes(w)]
-            g.also_see[w] = [a.lower() for a in also_sees(w)]
-            g.domain[w] = [d.lower() for d in domains(w)]
-            lx = lexname(w)
-            if lx:
-                g.lexname[w] = lx
-            attr = [a.lower() for a in attributes(w)]
-            if attr:
-                g.attribute[w] = attr
-        return g
 
-    def words(self) -> List[str]:
-        return list(self.gloss)
+def extract_synset_graph(max_senses: Optional[int] = None) -> SynsetGraph:
+    """Extract sorted WordNet synsets and typed relation arrays."""
+    from ..wordnet import _wn
 
-    def _field(self, relation: str) -> Dict[str, List[str]]:
-        return getattr(self, "is_a" if relation == "is_a" else relation)
+    wn = _wn()
+    all_ss = sorted(wn.all_synsets(), key=lambda s: s.name())
+    if max_senses is not None:
+        all_ss = all_ss[:max_senses]
+    sids = [s.name() for s in all_ss]
+    sidx = {s: i for i, s in enumerate(sids)}
 
-    def typed_pairs(self, relation: str, *, directed: bool = False) -> List[Tuple[str, str]]:
-        """In-vocab (a, b) pairs for a word-word *relation* (deduped)."""
-        store = self._field(relation)
-        wset = set(self.gloss)
-        pairs = set()
-        for a, neigh in store.items():
-            for b in neigh:
-                b = b.lower()
-                if b in wset and b != a:
-                    pairs.add((a, b) if directed else tuple(sorted((a, b))))
-        return sorted(pairs)
+    edges = {k: set() for k in ("hyp", "similar", "also", "attr", "ant")}
+    for i, ss in enumerate(all_ss):
+        for h in ss.hypernyms() + ss.instance_hypernyms():
+            j = sidx.get(h.name())
+            if j is not None and j != i:
+                edges["hyp"].add((i, j))
+        if ss.pos() == "s":
+            for h in ss.similar_tos():
+                j = sidx.get(h.name())
+                if j is not None and j != i:
+                    edges["similar"].add((i, j))
+        for a in ss.also_sees():
+            j = sidx.get(a.name())
+            if j is not None and j != i:
+                edges["also"].add((min(i, j), max(i, j)))
+        if ss.pos() in ("a", "s"):
+            for at in ss.attributes():
+                j = sidx.get(at.name())
+                if j is not None and j != i:
+                    edges["attr"].add((i, j))
+        for lem in ss.lemmas():
+            for ant in lem.antonyms():
+                j = sidx.get(ant.synset().name())
+                if j is not None and j != i:
+                    edges["ant"].add((min(i, j), max(i, j)))
 
-    def attribute_axes(self) -> List[str]:
-        """The distinct noun dimensions named by the attribute relation (candidate axes)."""
-        axes: Counter = Counter()
-        for dims in self.attribute.values():
-            for d in dims:
-                axes[d] += 1
-        return [d for d, _ in axes.most_common()]
+    arr_edges = {k: np.array(sorted(v), dtype=np.int64).reshape(-1, 2) for k, v in edges.items()}
+    return SynsetGraph(all_ss=all_ss, sids=sids, sidx=sidx, edges=arr_edges)
 
-    def lexnames(self) -> List[str]:
-        """The distinct lexname categories present (candidate coarse axes)."""
-        return sorted(set(self.lexname.values()))
 
-    def coverage(self) -> Dict[str, float]:
-        """Fraction of in-vocab words carrying each relation (for the gate/probe)."""
-        n = len(self.gloss) or 1
-        cov = {r: sum(1 for v in self._field(r).values() if v) / n for r in WORD_RELATIONS}
-        cov["lexname"] = len(self.lexname) / n
-        cov["attribute"] = len(self.attribute) / n
-        return cov
+def m24_edge_split(graph: SynsetGraph, test_frac: float = 0.2, seed: int = 0) -> Dict[str, np.ndarray]:
+    """Deterministic boolean held-out test masks per relation type (M24 guard)."""
+    rng = random.Random(seed)
+    split: Dict[str, np.ndarray] = {}
+    for k, arr in graph.edges.items():
+        idx = list(range(len(arr)))
+        rng.shuffle(idx)
+        n_te = int(round(test_frac * len(arr)))
+        te = set(idx[:n_te])
+        split[k] = np.array([i in te for i in range(len(arr))], dtype=bool)
+    return split
+
+
+def extract_word_antonyms(graph: SynsetGraph) -> List[Tuple[str, str, str]]:
+    """Tiered word-level antonym pairs (`direct | satellite_head | satellite_satellite`)."""
+    best: Dict[Tuple[str, str], int] = {}
+
+    def note(a: str, b: str, tier: int) -> None:
+        al, bl = a.lower(), b.lower()
+        if al == bl:
+            return
+        key = (al, bl) if al < bl else (bl, al)
+        prev = best.get(key)
+        if prev is None or tier < prev:
+            best[key] = tier
+
+    for ss in graph.all_ss:
+        if ss.pos() == "s":
+            continue
+        for lem in ss.lemmas():
+            w = lem.name()
+            for ant in lem.antonyms():
+                note(w, ant.name(), 0)
+                if ss.pos() == "a":
+                    for sat in ant.synset().similar_tos():
+                        for sl in sat.lemmas():
+                            note(w, sl.name(), 1)
+                if ant.synset().pos() == "a":
+                    for sat_w in ss.similar_tos():
+                        for wl in sat_w.lemmas():
+                            note(wl.name(), ant.name(), 1)
+    # Include satellite-head direct links in tier 1 and satellite-satellite in tier 2
+    for ss in graph.all_ss:
+        if ss.pos() != "s":
+            continue
+        for head in ss.similar_tos():
+            for lem in head.lemmas():
+                for ant in lem.antonyms():
+                    for sl in ss.lemmas():
+                        note(sl.name(), ant.name(), 1)
+                        if ant.synset().pos() == "a":
+                            for sat2 in ant.synset().similar_tos():
+                                for sl2 in sat2.lemmas():
+                                    note(sl.name(), sl2.name(), 2)
+    return sorted((a, b, ANTONYM_TIERS[t]) for (a, b), t in best.items())
+
+
+def extract_word_genus(graph: SynsetGraph, max_synsets_per_word: int = 3) -> List[Tuple[str, str]]:
+    """Directed `(hyponym_lemma, hypernym_head_lemma)` pairs from primary WordNet hypernyms."""
+    pairs = set()
+    seen_lemmas: Dict[str, int] = {}
+    for ss in graph.all_ss:
+        hyps = ss.hypernyms()
+        if not hyps:
+            continue
+        head = hyps[0].lemmas()[0].name().lower()
+        for lem in ss.lemmas():
+            w = lem.name().lower()
+            c = seen_lemmas.get(w, 0)
+            if c < max_synsets_per_word and w != head:
+                pairs.add((w, head))
+                seen_lemmas[w] = c + 1
+    return sorted(pairs)

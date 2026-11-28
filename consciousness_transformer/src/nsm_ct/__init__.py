@@ -26,11 +26,9 @@ from .input_encoder import (
     ParserInputEncoder,
     TokenInputEncoder,
 )
-from .nsm_primes import NUM_PRIMES, PRIMES, PRIME_NAMES, NSMPrime, PrimeCategory
 from .tokenizer import SimpleTokenizer
 
 __all__ = [
-    'AbstractInputEncoder','TokenInputEncoder','ParserInputEncoder','SimpleTokenizer',
-    'ParseTree','ParseNode','CausalTable','CausalRelation','ConsciousnessState',
-    'PRIMES','PRIME_NAMES','NUM_PRIMES','NSMPrime','PrimeCategory',
+    'AbstractInputEncoder', 'TokenInputEncoder', 'ParserInputEncoder', 'SimpleTokenizer',
+    'ParseTree', 'ParseNode', 'CausalTable', 'CausalRelation', 'ConsciousnessState',
 ]

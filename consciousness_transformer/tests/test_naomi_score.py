@@ -116,7 +116,7 @@ def test_antonym_sense_level(usvs):
 def test_idf_weights_and_effect(usvs):
     from naomi.score import axis_weights
     w = dict(zip(usvs.axes, axis_weights(usvs)))
-    assert w["SOMETHING"] < w["NOT"] and w["SOMETHING"] < w["GOAL"] and w["SOMETHING"] < w["KNOWN"]
+    assert w["lex:verb.cognition"] < w["NOT"] and w["lex:noun.person"] < w["GOAL"] and w["lex:noun.artifact"] < w["KNOWN"]
     # negation lowers meaning (two-component rule: half the node's similarity is the operator part)
     a, b = she_was("happy"), she_was("happy", N("SPECIFICATION", "not", 2, "PART"))
     assert score_pair(a, b, usvs).meaning < 90.0 < score_pair(a, a, usvs).meaning

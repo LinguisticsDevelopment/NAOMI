@@ -102,8 +102,11 @@ def load_items():
     return by
 
 
-def make_builder():
-    ck = torch.load(ENC_DIR / "main_best.pt", map_location="cpu", weights_only=False)
+def make_builder(enc_path=None):
+    if enc_path is None:
+        usvs2 = ENC_DIR / "usvs2_best.pt"
+        enc_path = usvs2 if usvs2.exists() else (ENC_DIR / "main_best.pt")
+    ck = torch.load(enc_path, map_location="cpu", weights_only=False)
     usvs = _sense_space()
     rel_labels = list(ck["rel_labels"]) + [O.UNK_REL]
     return FeatureBuilder(usvs, ck["pos_vocab"], ck["sub_vocab"], 0), rel_labels, usvs
@@ -152,7 +155,7 @@ def train(a):
     by = load_items()
     if a.limit:
         by = {k: v[:a.limit if k == "train" else max(a.limit // 5, 50)] for k, v in by.items()}
-    builder, rel_labels, usvs = make_builder()
+    builder, rel_labels, usvs = make_builder(a.enc)
     rel_ids = {r: i for i, r in enumerate(rel_labels)}
     tr = tins_from_items(by["train"], builder, rel_ids)
     dv = tins_from_items(by["dev"], builder, rel_ids)
@@ -176,7 +179,7 @@ def train(a):
     opt = torch.optim.Adam(net.parameters(), lr=a.lr)
     sched = torch.optim.lr_scheduler.ReduceLROnPlateau(opt, factor=0.5, patience=1)
     rng = random.Random(a.seed)
-    table, n_sub = builder.table, len(builder.sub_vocab)
+    n_sub = len(builder.sub_vocab)
     curve = open(OUT / f"{a.tag}_curve.tsv", "w")
     curve.write("epoch\tminutes\ttrain_loss\tdev_pair_acc\tdev_heads_right\tdev_exact\tfrag_pair_acc\tfrag_heads_right\tfrag_exact\tselect\tlr\n")
     best, bad, start = -1.0, 0, time.time()
@@ -194,7 +197,7 @@ def train(a):
             sel = [tr[i] for i in ids]
             if not sum(len(t.pa) for t in sel):
                 continue
-            b = O.collate_trees(sel, table, n_sub)
+            b = O.collate_trees(sel, builder, n_sub)
             loss = F.binary_cross_entropy_with_logits(net(b), labels(sel))
             opt.zero_grad()
             loss.backward()
@@ -276,6 +279,7 @@ def main():
     global OUT
     ap = argparse.ArgumentParser()
     ap.add_argument("--tag", default="main")
+    ap.add_argument("--enc", default=None, help="encoder checkpoint for pos_vocab/sub_vocab/rel_labels (defaults to usvs2_best.pt if present)")
     ap.add_argument("--eval", default=None)
     ap.add_argument("--out", default=str(OUT / "eval_orderer.json"))
     ap.add_argument("--max-minutes", type=float, default=60)

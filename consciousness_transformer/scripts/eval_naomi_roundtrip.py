@@ -7,6 +7,7 @@
 from __future__ import annotations
 
 import argparse
+import copy
 import json
 import random
 import sys
@@ -22,12 +23,14 @@ sys.path.insert(0, str(ROOT / "scripts"))
 
 import torch  # noqa: E402
 
+from naomi import decoder as D  # noqa: E402
 from naomi import encoder as E  # noqa: E402
 from naomi import orderer as O  # noqa: E402
 from naomi import referee as R  # noqa: E402
 from naomi.reader import _sense_space  # noqa: E402
 from naomi.score import score_pair  # noqa: E402
 from naomi.tree import tree_from_dict  # noqa: E402
+from naomi.types import KIND_NAME, Tree  # noqa: E402
 from train_naomi_encoder import GOLD, load_jsonl  # noqa: E402
 from train_naomi_orderer import load_items  # noqa: E402
 
@@ -36,8 +39,18 @@ ENC = ROOT / "runs" / "naomi_encoder"
 SWEEP_N = (1, 2, 3, 5, 10, 20, 30, 40, 50, 100)
 
 
-def classes_from_encoder():
-    ck = torch.load(ENC / "main_best.pt", map_location="cpu", weights_only=False)
+def _default_enc() -> Path:
+    p = ENC / "usvs2_best.pt"
+    return p if p.exists() else (ENC / "main_best.pt")
+
+
+def _default_orr() -> Path:
+    p = OUT / "usvs2_best.pt"
+    return p if p.exists() else (OUT / "main_best.pt")
+
+
+def classes_from_encoder(enc_path=None):
+    ck = torch.load(enc_path or _default_enc(), map_location="cpu", weights_only=False)
     return set(ck["sub_vocab"])
 
 
@@ -100,13 +113,24 @@ def stage_attested(a):
     print(json.dumps(res, indent=1))
 
 
+def strip_tokens(tree: Tree) -> Tree:
+    """Copy ``tree`` with non-name surface tokens/lemmas cleared (meaning-only decoding test)."""
+    t = copy.deepcopy(tree)
+    for n, _d, _p in O.walk(t.root):
+        if n.kind != KIND_NAME:
+            n.token = ""
+            n.lemma = ""
+    return t
+
+
 # ----------------------------------------------------------------------------- shared context
 class Ctx:
-    def __init__(self):
+    def __init__(self, enc_ckpt=None, orr_ckpt=None):
         t0 = time.time()
         self.usvs = _sense_space()
-        self.enc = E.NaomiEncoder.load(str(ENC / "main_best.pt"), self.usvs)
-        self.orr = O.Orderer.load(str(OUT / "main_best.pt"), self.usvs)
+        self.enc = E.NaomiEncoder.load(str(enc_ckpt or _default_enc()), self.usvs)
+        self.orr = O.Orderer.load(str(orr_ckpt or _default_orr()), self.usvs)
+        self.dec = D.NaomiDecoder(orderer=self.orr, usvs=self.usvs)
         self.att = R.Attested.load(OUT / "attested_configs.json")
         self.ref = R.Referee(self.att, orderer=self.orr, encoder=self.enc, usvs=self.usvs)
         self.by = load_items()
@@ -120,20 +144,39 @@ class Ctx:
         except Exception:
             return None
 
-    def roundtrip(self, tree, tail=()):
+    def roundtrip(self, tree, tail=(), *, preserve_tokens: bool = True):
         """tree -> decoder -> text' -> encoder -> tree'. Two texts: the decoded words alone, and with the original's
         trailing punctuation tokens restored. Control: the TRUE-order words (same two variants) through the encoder."""
-        nodes = self.orr.order_tree(tree)
+        inp_tree = tree if preserve_tokens else strip_tokens(tree)
+        dec = self.dec.decode_tree(inp_tree, preserve_tokens=preserve_tokens)
+        nodes = dec.nodes
         pos = [n.token_index for n in nodes]
-        words = [n.token for n in nodes]
+        words = dec.tokens
         real = sorted((n for n, _d, _p in O.walk(tree.root) if n.token_index is not None), key=lambda n: n.token_index)
         true_words = [n.token for n in real]
-        contig = O.contiguous(O.tree_in(tree, self.orr.builder, self.orr.rel_ids))
-        r = {"n": len(real), "contiguous": contig, "exact_order": pos == sorted(pos), "kendall": O.kendall_distance(pos),
+        if preserve_tokens:
+            lex_acc = 1.0
+        else:
+            real_stripped = sorted((n for n, _d, _p in O.walk(inp_tree.root) if n.token_index is not None),
+                                   key=lambda n: n.token_index)
+            hits = sum(self.dec.realize_node(ns, preserve_tokens=False) == no.token
+                       for ns, no in zip(real_stripped, real))
+            lex_acc = hits / len(real) if real else 1.0
+        contig = O.contiguous(O.tree_in(inp_tree, self.orr.builder, self.orr.rel_ids))
+        r = {"n": len(real), "contiguous": contig, "exact_order": pos == sorted(pos),
+             "kendall": O.kendall_distance(pos), "lexical_acc": lex_acc,
              "text": " ".join(words + list(tail))}
         for name, ws in (("decoded", words), ("control", true_words)):
-            r[name + "_nopunct"] = self.score(tree, self.enc.encode(" ".join(ws)))
-            r[name + "_tail"] = self.score(tree, self.enc.encode(" ".join(list(ws) + list(tail))))
+            for suffix, toks in (("_nopunct", ws), ("_tail", list(ws) + list(tail))):
+                txt = " ".join(toks).strip()
+                if not txt:
+                    r[name + suffix] = None
+                    continue
+                try:
+                    cand = self.enc.encode(txt)
+                    r[name + suffix] = self.score(tree, cand)
+                except Exception:
+                    r[name + suffix] = None
         return r
 
 
@@ -157,50 +200,62 @@ def summarise(rows):
     return {"sentences": len(rows), "start_tree_subtrees_all_contiguous": round(float(np.mean([r["contiguous"] for r in rows])), 4) if rows else None,
             "exact_word_order_recovery": round(float(np.mean([r["exact_order"] for r in rows])), 4) if rows else None,
             "kendall_distance_mean": round(float(np.mean([r["kendall"] for r in rows])), 4) if rows else None,
+            "lexical_accuracy_mean": round(float(np.mean([r["lexical_acc"] for r in rows if "lexical_acc" in r])), 4) if rows else None,
             "decoded_text_no_punctuation": agg(rows, "decoded_nopunct"), "decoded_text_final_punctuation_restored": agg(rows, "decoded_tail"),
             "control_true_order_no_punctuation": agg(rows, "control_nopunct"), "control_true_order_final_punctuation_restored": agg(rows, "control_tail")}
 
 
 # ----------------------------------------------------------------------------- part 4
-def stage_roundtrip(a):
-    cx = Ctx()
-    test = cx.by["test"]
-    if a.max_sents:
-        test = test[::max(1, len(test) // a.max_sents)][:a.max_sents]
+def _run_roundtrip_mode(cx, test, preserve_tokens: bool, tag: str, t0: float):
     rows = {"parser_connected": [], "encoder_on_connected": [], "encoder_on_fragmented": []}
-    t0 = time.time()
-    per = open(OUT / "roundtrip_per_sentence.jsonl", "w")
-    for k, it in enumerate(test):
-        rec = cx.gold[it["id"]]
-        n = int(sum(t.is_node for t in it["infos"]))
-        band = O.band_of(n)
-        prop, _ = cx.enc.decode_infos(rec["text"], it["infos"])
-        et = prop.tree
-        if it["sv"].connected:
-            r = cx.roundtrip(tree_from_dict(rec["tree"]), tail_of(it["infos"]))
-            r["band"] = band
-            rows["parser_connected"].append(r)
-            r2 = cx.roundtrip(et, tail_of(it["infos"]))
-            r2["band"] = band
-            rows["encoder_on_connected"].append(r2)
-            kind = ("parser_connected", "encoder_on_connected")
-            per.write(json.dumps({"id": it["id"], "set": "connected", "band": band, "parser_tree": r, "encoder_tree": r2}) + "\n")
-        else:
-            r = cx.roundtrip(et, tail_of(it["infos"]))
-            r["band"] = band
-            rows["encoder_on_fragmented"].append(r)
-            per.write(json.dumps({"id": it["id"], "set": "fragmented", "band": band, "encoder_tree": r}) + "\n")
-        if k % 100 == 0:
-            print(f"  {k}/{len(test)} {time.time() - t0:.0f}s", flush=True)
-            per.flush()
-    per.close()
+    per_path = OUT / f"roundtrip_per_sentence_{tag}.jsonl"
+    with open(per_path, "w") as per:
+        for k, it in enumerate(test):
+            rec = cx.gold[it["id"]]
+            n = int(sum(t.is_node for t in it["infos"]))
+            band = O.band_of(n)
+            prop, _ = cx.enc.decode_infos(rec["text"], it["infos"])
+            et = prop.tree
+            if it["sv"].connected:
+                r = cx.roundtrip(tree_from_dict(rec["tree"]), tail_of(it["infos"]), preserve_tokens=preserve_tokens)
+                r["band"] = band
+                rows["parser_connected"].append(r)
+                r2 = cx.roundtrip(et, tail_of(it["infos"]), preserve_tokens=preserve_tokens)
+                r2["band"] = band
+                rows["encoder_on_connected"].append(r2)
+                per.write(json.dumps({"id": it["id"], "set": "connected", "band": band, "parser_tree": r, "encoder_tree": r2}) + "\n")
+            else:
+                r = cx.roundtrip(et, tail_of(it["infos"]), preserve_tokens=preserve_tokens)
+                r["band"] = band
+                rows["encoder_on_fragmented"].append(r)
+                per.write(json.dumps({"id": it["id"], "set": "fragmented", "band": band, "encoder_tree": r}) + "\n")
+            if k % 100 == 0:
+                print(f"  [{tag}] {k}/{len(test)} {time.time() - t0:.0f}s", flush=True)
+                per.flush()
     out = {}
     for name, rs in rows.items():
         out[name] = {"all": summarise(rs), "by_band": {b: summarise([r for r in rs if r["band"] == b])
                                                        for b in ("<=10", "11-20", "21-35", "36+") if any(r["band"] == b for r in rs)}}
-    json.dump(out, open(OUT / ("eval_roundtrip.json" if not a.max_sents else "eval_roundtrip_small.json"), "w"), indent=1)
-    print(json.dumps({k: v["all"] for k, v in out.items()}, indent=1))
-    print(f"done {time.time() - t0:.0f}s")
+    return out
+
+
+def stage_roundtrip(a):
+    cx = Ctx(enc_ckpt=a.enc, orr_ckpt=a.orr)
+    test = cx.by["test"]
+    if a.max_sents:
+        test = test[::max(1, len(test) // a.max_sents)][:a.max_sents]
+    t0 = time.time()
+    modes = [("token_preserving", True), ("meaning_only", False)] if a.mode == "both" else (
+        [("token_preserving", True)] if a.mode == "preserve" else [("meaning_only", False)]
+    )
+    out = {}
+    for tag, pres in modes:
+        out[tag] = _run_roundtrip_mode(cx, test, pres, tag, t0)
+        print(f"=== {tag} ===", flush=True)
+        print(json.dumps({k: v["all"] for k, v in out[tag].items()}, indent=1))
+    out_path = Path(a.out) if a.out else (OUT / ("eval_roundtrip_usvs2.json" if not a.max_sents else "eval_roundtrip_usvs2_small.json"))
+    json.dump(out, open(out_path, "w"), indent=1)
+    print(f"saved {out_path} in {time.time() - t0:.0f}s")
 
 
 # ----------------------------------------------------------------------------- part 3
@@ -306,6 +361,10 @@ def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("stage", choices=["attested", "part3", "roundtrip"])
     ap.add_argument("--max-sents", type=int, default=0)
+    ap.add_argument("--mode", choices=["both", "preserve", "stripped"], default="both")
+    ap.add_argument("--enc", default=None)
+    ap.add_argument("--orr", default=None)
+    ap.add_argument("--out", default=None)
     ap.add_argument("--threads", type=int, default=2)
     a = ap.parse_args()
     torch.set_num_threads(a.threads)

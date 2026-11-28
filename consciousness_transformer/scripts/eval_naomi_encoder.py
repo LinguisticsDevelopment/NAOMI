@@ -399,6 +399,9 @@ def main():
     ap.add_argument("--handcheck-tally", default=None)
     ap.add_argument("--max-sents", type=int, default=0, help="quick check on the first N test sentences")
     ap.add_argument("--no-scores", action="store_true")
+    ap.add_argument("--grammar-weight", type=float, default=None, help="override NaomiEncoder grammar_weight")
+    ap.add_argument("--no-grammar", action="store_true", help="disable grammar table completely")
+    ap.add_argument("--include-dev", action="store_true", help="also evaluate dev_split")
     a = ap.parse_args()
     a.handcheck_dump = a.handcheck_dump or a.stage_a_dump
     if a.blind_join:
@@ -410,7 +413,12 @@ def main():
         return
     t0 = time.time()
     usvs = _sense_space()
-    enc = E.NaomiEncoder.load(a.ckpt, usvs)
+    load_kw = {}
+    if a.no_grammar:
+        load_kw["grammar"] = False
+    if a.grammar_weight is not None:
+        load_kw["grammar_weight"] = a.grammar_weight
+    enc = E.NaomiEncoder.load(a.ckpt, usvs, **load_kw)
     cache = pickle.load(open(OUT / "prep_cache.pkl", "rb"))
     splits = json.load(open(OUT / "splits.json"))["split_of_source"]
     items, keys = cache["items"], cache["keys"]
@@ -419,6 +427,7 @@ def main():
     dev = [it for it, k in zip(items, keys) if splits[k] == "dev"]
     if a.max_sents:
         test = test[:a.max_sents]
+        dev = dev[:a.max_sents]
     table, fallback = baseline_tables(train)
     gold = {r["id"]: r for r in load_jsonl(GOLD) if r["id"] in {it["id"] for it in test + dev}}
     for it in test + dev:
@@ -427,8 +436,10 @@ def main():
     if a.blind_build:
         blind_build(a, test)
         return
-    res = {"ckpt": a.ckpt, "meta": E.torch.load(a.ckpt, map_location="cpu", weights_only=False)["meta"]}
+    res = {"ckpt": a.ckpt, "grammar_weight": enc.grammar_weight, "meta": E.torch.load(a.ckpt, map_location="cpu", weights_only=False)["meta"]}
     sets = {"test_split": test}
+    if a.include_dev:
+        sets["dev_split"] = dev
     rd = Reader(use_encoder=False, cache_path=None)
     for name, p in (("frozen_holdout", ROOT / "runs" / "holdout_gold_v7.jsonl"),
                     ("frozen_holdout_dev", ROOT / "runs" / "holdout_dev_gold_v7.jsonl")):

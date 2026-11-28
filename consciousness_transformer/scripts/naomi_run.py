@@ -11,9 +11,9 @@ CT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(CT / "src"))
 
 from naomi import tree as T  # noqa: E402
-from naomi.mind import split_sentences  # noqa: E402
 from naomi.reader import Reader, normalize  # noqa: E402
 from naomi.types import REL_UNATTACHED, SOURCE_PARSER  # noqa: E402
+from nsm_ct.corpus_text import iter_sentences as split_sentences  # noqa: E402
 
 
 def _p(path):
@@ -158,7 +158,7 @@ def main():
     s.add_argument("--limit", type=int, default=100)
     s.add_argument("--cache", default="runs/naomi_tree_cache.jsonl")
     s.add_argument("--time-limit", type=float, default=110.0)
-    s.add_argument("--with-encoder", action="store_true", help="fall back to the legacy v6 encoder on parser failure")
+    s.add_argument("--with-encoder", action="store_true", help="fall back to the learned USVS-2 encoder on parser failure")
     s.add_argument("--dump", default=None, help="write one JSON line per UNATTACHED token here")
     c = sp.add_parser("score", help="grade tree B against tree A node by node in USVS, with reasons")
     c.add_argument("--a", default=None, help="reference sentence")
