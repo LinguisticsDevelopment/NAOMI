@@ -30,7 +30,6 @@ CT_DIR = Path(__file__).resolve().parents[2]  # .../consciousness_transformer
 
 PARSER_MAX_HYPOTHESES = 4000
 DEFAULT_ENCODER_CKPT = "runs/naomi_encoder/usvs2_best.pt"
-FALLBACK_ENCODER_CKPT = "runs/naomi_encoder/main_best.pt"
 SOURCE_ENCODER = "encoder"
 # tagger categories (the pipeline's own UPOS names) -> WordNet part-of-speech letters (lexicon access)
 _WN_POS = {"NOUN": "n", "VERB": "v", "ADJ": "a", "ADV": "r"}
@@ -185,15 +184,10 @@ class Reader:
         if self._enc is None:
             from .encoder import NaomiEncoder, checkpoint_is_compatible
             usvs = _sense_space()
-            candidates = [self.encoder_ckpt]
-            fb = self._resolve(FALLBACK_ENCODER_CKPT)
-            if self.encoder_ckpt == self._resolve(DEFAULT_ENCODER_CKPT) and fb != self.encoder_ckpt:
-                candidates.append(fb)
-            for path in candidates:
-                if path.exists() and checkpoint_is_compatible(str(path), usvs):
-                    self._enc = NaomiEncoder.load(str(path), usvs=usvs)
-                    return self._enc
-            raise FileNotFoundError(f"no compatible encoder checkpoint found in {[str(p) for p in candidates]}")
+            if self.encoder_ckpt.exists() and checkpoint_is_compatible(str(self.encoder_ckpt), usvs):
+                self._enc = NaomiEncoder.load(str(self.encoder_ckpt), usvs=usvs)
+                return self._enc
+            raise FileNotFoundError(f"no compatible encoder checkpoint found at {self.encoder_ckpt}")
         return self._enc
 
     def tag_full(self, norm: str) -> Tuple[List[str], List[str], List[List[str]]]:

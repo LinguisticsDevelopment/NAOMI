@@ -381,8 +381,8 @@ def blind_join(args):
 
 def main():
     ap = argparse.ArgumentParser()
-    ap.add_argument("--ckpt", default=str(OUT / "main_best.pt"))
-    ap.add_argument("--out", default=str(OUT / "eval_main.json"))
+    ap.add_argument("--ckpt", default=str(OUT / "usvs2_best.pt"))
+    ap.add_argument("--out", default=str(OUT / "eval_usvs2.json"))
     ap.add_argument("--handcheck-dump", default=None, help="write a stage-A style dump here (never overwritten by default)")
     ap.add_argument("--ewt", action="store_true", help="(c) EWT dev+test pieces vs converted treebank links; (e) contiguity")
     ap.add_argument("--blind-build", action="store_true")
