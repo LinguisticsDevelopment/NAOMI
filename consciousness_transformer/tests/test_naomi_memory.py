@@ -73,3 +73,50 @@ def test_consolidate_moves_layer_and_updates_edges(reader):
     assert mem.stats()["by_layer"]["current"] == 0
     assert mem.stats()["by_layer"]["long_term"] == 1
     assert all(e.layer == "long_term" for e in mem.edges)
+
+
+def test_overlapping_web_pull_decouple_promote_demote_and_fact_gate(reader):
+    mem = Memory()
+    t_fact = reader.read("the dog is a mammal .").tree
+    # Fact layer is protected until trusted ingest is explicitly turned on
+    with pytest.raises(PermissionError):
+        mem.store(t_fact, layer="fact")
+
+    mem.set_trust_facts(True)
+    fid = mem.store(t_fact, layer="fact")
+    assert mem.stats()["by_layer"]["fact"] == 1
+
+    # Pull from fact into current creates a soft copy pointing up to fid
+    q = reader.read("what is a dog ?").tree
+    pulled = mem.pull(q, to_layer="current", k=2)
+    assert len(pulled) == 1
+    cid = pulled[0]
+    assert cid != fid
+    assert mem.get(cid).layer == "current" and mem.get(cid).parent_nid == fid
+    assert len(mem.soft_children(fid)) == 1
+
+    # Demoting / clearing current never touches the upper parent
+    mem.clear("current")
+    assert mem.get(cid) is None
+    assert mem.get(fid) is not None and mem.get(fid).layer == "fact"
+
+    # Re-pull and decouple breaks parent_nid cleanly
+    cid2 = mem.pull(fid, to_layer="current")[0]
+    assert mem.decouple(cid2) is True
+    assert mem.get(cid2).parent_nid is None
+    assert mem.decouple(cid2) is False
+
+    # Promote moves canonical ownership upward and keeps a live soft copy in current
+    t_ep = reader.read("jim walked to the house .").tree
+    cur_id = mem.store(t_ep, layer="current")
+    parent_id = mem.promote(cur_id, to_layer="long_term", keep_soft_copy=True)
+    assert parent_id == cur_id
+    assert mem.get(parent_id).layer == "long_term" and mem.get(parent_id).parent_nid is None
+    children = mem.soft_children(parent_id)
+    assert len(children) == 1 and children[0].layer == "current" and children[0].parent_nid == parent_id
+
+    # Demoting the soft copy removes only the working-memory instance
+    assert mem.demote(children[0].nid) is True
+    assert mem.get(parent_id).layer == "long_term"
+    assert mem.soft_children(parent_id) == []
+

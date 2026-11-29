@@ -28,8 +28,10 @@ def build_block_c(
     sim_train_mask: Optional[np.ndarray] = None,
     attr_train_mask: Optional[np.ndarray] = None,
     also_train_mask: Optional[np.ndarray] = None,
+    deriv_train_mask: Optional[np.ndarray] = None,
     sim_decay: float = 0.85,
     also_decay: float = 0.50,
+    deriv_decay: float = 0.65,
 ) -> Tuple[sparse.csr_matrix, List[str], Dict[str, int]]:
     """Build Block C signed bipolar CSR matrix `[N, D_c]` and axis names."""
     all_ss = graph.all_ss
@@ -38,6 +40,8 @@ def build_block_c(
     sim_edges = graph.edges["similar"][sim_train_mask] if sim_train_mask is not None else graph.edges["similar"]
     attr_edges = graph.edges["attr"][attr_train_mask] if attr_train_mask is not None else graph.edges["attr"]
     also_edges = graph.edges["also"][also_train_mask] if also_train_mask is not None else graph.edges["also"]
+    deriv_arr = graph.edges.get("deriv", np.zeros((0, 2), dtype=np.int64))
+    deriv_edges = deriv_arr[deriv_train_mask] if deriv_train_mask is not None else deriv_arr
 
     syn_count = np.array([sum(lem.count() for lem in ss.lemmas()) for ss in all_ss], dtype=np.int64)
 
@@ -52,6 +56,12 @@ def build_block_c(
         ai, bi = int(a), int(b)
         also_adj[ai].add(bi)
         also_adj[bi].add(ai)
+
+    deriv_adj: Dict[int, Set[int]] = defaultdict(set)
+    for a, b in deriv_edges:
+        ai, bi = int(a), int(b)
+        deriv_adj[ai].add(bi)
+        deriv_adj[bi].add(ai)
 
     cluster_count = syn_count.copy()
     for i in range(n_syn):
@@ -205,6 +215,18 @@ def build_block_c(
             for nb, v in also_contrib.items():
                 if abs(v) > 1e-6:
                     val_map[nb] = float(np.clip(v, -also_decay, also_decay))
+
+        if deriv_decay > 0:
+            deriv_contrib: Dict[int, float] = defaultdict(float)
+            for u, base_v in list(val_map.items()):
+                if abs(base_v) < 0.75:
+                    continue
+                for nb in deriv_adj[u]:
+                    if nb not in val_map:
+                        deriv_contrib[nb] += base_v * deriv_decay
+            for nb, v in deriv_contrib.items():
+                if abs(v) > 1e-6:
+                    val_map[nb] = float(np.clip(v, -deriv_decay, deriv_decay))
 
         for syn_i, v in sorted(val_map.items()):
             rows.append(syn_i)

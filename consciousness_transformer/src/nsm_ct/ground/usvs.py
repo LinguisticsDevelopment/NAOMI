@@ -24,7 +24,14 @@ from typing import Dict, Iterable, List, Optional, Sequence, Tuple
 import numpy as np
 from scipy import sparse
 
-from .axes import DEFAULT_LEXICON_DIR, build_block_b, morphology_dims_for, operator_axes
+from .axes import (
+    DEFAULT_LEXICON_DIR,
+    append_unique_tiebreakers,
+    build_block_b,
+    build_block_d,
+    morphology_dims_for,
+    operator_axes,
+)
 from .normalize import cosine
 from .polarity import build_block_c
 from .relations import (
@@ -35,7 +42,7 @@ from .relations import (
     extract_word_genus,
 )
 
-SCHEMA_VERSION = "usvs-2"
+SCHEMA_VERSION = "usvs-3"
 
 _MORPHY_POS_ORDER: Tuple[str, ...] = ("n", "v", "a")
 _UPOS_TO_WN: Dict[str, Tuple[str, ...]] = {
@@ -311,15 +318,17 @@ class USVS:
 def build_usvs(
     *,
     max_senses: Optional[int] = None,
-    min_anc_df: int = 50,
-    dedup_r: float = 0.9,
+    min_anc_df: int = 8,
+    dedup_r: float = 0.94,
     sim_decay: float = 0.85,
     also_decay: float = 0.50,
+    deriv_decay: float = 0.65,
+    min_prop_df: int = 5,
     ext_axes_dir: Optional[Path] = None,
     langs: Sequence[str] = DEFAULT_LEXICON_LANGS,
     log=None,
 ) -> USVS:
-    """Build deterministic NSM-free USVS v2 from WordNet + closed-class lexicon data."""
+    """Build deterministic NSM-free USVS v3 from WordNet + closed-class lexicon data."""
     def say(msg: str) -> None:
         if log:
             log(msg)
@@ -337,11 +346,19 @@ def build_usvs(
     M_b, axes_b, counts_b = build_block_b(graph, min_anc_df=min_anc_df, dedup_r=dedup_r)
     say(f"block B: {len(axes_b)} axes ({counts_b})")
 
-    M_c, axes_c, counts_c = build_block_c(graph, sim_decay=sim_decay, also_decay=also_decay)
+    M_c, axes_c, counts_c = build_block_c(
+        graph, sim_decay=sim_decay, also_decay=also_decay, deriv_decay=deriv_decay,
+    )
     say(f"block C: {len(axes_c)} scales ({counts_c})")
 
-    M = sparse.hstack([M_a, M_b, M_c], format="csr")
-    axes = axes_a + axes_b + axes_c
+    M_d, M_c, axes_d, counts_d = build_block_d(graph, M_c=M_c, lexicons=lexicons, min_prop_df=min_prop_df, dedup_r=dedup_r)
+    say(f"block D: {len(axes_d)} gloss props ({counts_d})")
+
+    M_raw = sparse.hstack([M_a, M_b, M_c, M_d], format="csr")
+    M, axes_e, counts_e = append_unique_tiebreakers(M_raw)
+    say(f"block E: {len(axes_e)} unique tie-breakers ({counts_e})")
+
+    axes = axes_a + axes_b + axes_c + axes_d + axes_e
 
     ants = extract_word_antonyms(graph)
     genus_edges = extract_word_genus(graph)
@@ -349,23 +366,35 @@ def build_usvs(
 
     meta = {
         "schema": SCHEMA_VERSION,
-        "blocks": {"block_a": len(axes_a), "block_b": len(axes_b), "block_c": len(axes_c)},
+        "blocks": {
+            "block_a": len(axes_a),
+            "block_b": len(axes_b),
+            "block_c": len(axes_c),
+            "block_d": len(axes_d),
+            "block_e": len(axes_e),
+        },
         "counts": {
             "axes": len(axes),
             "block_a_axes": len(axes_a),
             "block_b_axes": len(axes_b),
             "block_c_axes": len(axes_c),
+            "block_d_axes": len(axes_d),
+            "block_e_axes": len(axes_e),
             "senses": n_syn,
             "antonym_edges": len(ants),
             "genus_edges": len(genus_edges),
             **counts_b,
             **counts_c,
+            **counts_d,
+            **counts_e,
         },
         "params": {
             "min_anc_df": min_anc_df,
             "dedup_r": dedup_r,
             "sim_decay": sim_decay,
             "also_decay": also_decay,
+            "deriv_decay": deriv_decay,
+            "min_prop_df": min_prop_df,
         },
     }
     fp = hashlib.sha256(json.dumps({"axes": axes, "meta": meta}, sort_keys=True).encode()).hexdigest()[:16]

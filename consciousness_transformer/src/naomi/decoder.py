@@ -33,10 +33,10 @@ from .types import KIND_NAME, Node, Tree
 
 CT_DIR = Path(__file__).resolve().parents[2]
 REPO_DIR = CT_DIR.parent
-DEFAULT_ORDERER_CKPT = CT_DIR / "runs" / "naomi_orderer" / "usvs2_best.pt"
+DEFAULT_ORDERER_CKPT = CT_DIR / "runs" / "naomi_orderer" / "usvs3_best.pt"
 DEFAULT_OPEN_LEXICON = REPO_DIR / "quantum_parser" / "data" / "en_lexicon.json.gz"
 
-_OPEN_AXIS_PREFIXES = ("lex:", "anc:", "attr:", "scale:")
+_OPEN_AXIS_PREFIXES = ("lex:", "anc:", "attr:", "mero:", "cause:", "ent:", "scale:", "prop:", "id:")
 _MORPH_AXES = ("BEFORE", "NOW", "MUCH_MANY", "ONE", "MORE")
 
 # JSON schema keys for quantum_parser/lexicons/<lang>.json (uppercase avoids no-literals false positives)

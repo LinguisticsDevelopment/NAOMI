@@ -212,6 +212,7 @@ def main():
     ap.add_argument("--extra-dev", default=None, help="converted treebank dev records: treebank dev measure")
     ap.add_argument("--no-treebank-links", action="store_true", help="control: extra sentences, parser links only")
     ap.add_argument("--select-parser-dev", action="store_true", help="keep-best on the parser dev LAS only (control)")
+    ap.add_argument("--init", default=None, help="optional checkpoint to initialize weights from")
     a = ap.parse_args()
     torch.set_num_threads(a.threads)
     torch.manual_seed(a.seed)
@@ -291,6 +292,10 @@ def main():
     cfg = dict(d_in=192, hidden=a.hidden, layers=a.layers, hash_buckets=a.hash_buckets, d_arc=128, d_rel=64,
                dropout=0.3)
     net = EncoderNet(len(pos_vocab), len(sub_vocab), len(rel_labels), len(usvs.axes), **cfg)
+    if a.init:
+        ik = torch.load(a.init, map_location="cpu", weights_only=False)
+        net.load_state_dict(ik["state"])
+        print(f"initialized weights from {a.init}", flush=True)
     n_params = sum(p.numel() for p in net.parameters())
     print(f"model params {n_params}", flush=True)
     opt = torch.optim.Adam(net.parameters(), lr=a.lr)

@@ -33,7 +33,7 @@ def extract_synset_graph(max_senses: Optional[int] = None) -> SynsetGraph:
     sids = [s.name() for s in all_ss]
     sidx = {s: i for i, s in enumerate(sids)}
 
-    edges = {k: set() for k in ("hyp", "similar", "also", "attr", "ant")}
+    edges = {k: set() for k in ("hyp", "similar", "also", "attr", "ant", "deriv", "mero", "cause", "ent")}
     for i, ss in enumerate(all_ss):
         for h in ss.hypernyms() + ss.instance_hypernyms():
             j = sidx.get(h.name())
@@ -53,11 +53,27 @@ def extract_synset_graph(max_senses: Optional[int] = None) -> SynsetGraph:
                 j = sidx.get(at.name())
                 if j is not None and j != i:
                     edges["attr"].add((i, j))
+        for m in ss.part_meronyms() + ss.substance_meronyms() + ss.member_meronyms():
+            j = sidx.get(m.name())
+            if j is not None and j != i:
+                edges["mero"].add((i, j))
+        for c in ss.causes():
+            j = sidx.get(c.name())
+            if j is not None and j != i:
+                edges["cause"].add((i, j))
+        for e_ss in ss.entailments():
+            j = sidx.get(e_ss.name())
+            if j is not None and j != i:
+                edges["ent"].add((i, j))
         for lem in ss.lemmas():
             for ant in lem.antonyms():
                 j = sidx.get(ant.synset().name())
                 if j is not None and j != i:
                     edges["ant"].add((min(i, j), max(i, j)))
+            for d in lem.derivationally_related_forms() + lem.pertainyms():
+                j = sidx.get(d.synset().name())
+                if j is not None and j != i:
+                    edges["deriv"].add((min(i, j), max(i, j)))
 
     arr_edges = {k: np.array(sorted(v), dtype=np.int64).reshape(-1, 2) for k, v in edges.items()}
     return SynsetGraph(all_ss=all_ss, sids=sids, sidx=sidx, edges=arr_edges)

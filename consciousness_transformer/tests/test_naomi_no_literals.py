@@ -32,6 +32,8 @@ ALLOWED = {
     "tp", "tl", "setitimer",
     # naomi.encoder: tree source tag and checkpoint dict keys (non-linguistic identifiers)
     "encoder", "config", "state", "sub_vocab", "rel_labels", "subs", "meaning", "hashed", "lengths", "node", "stable",
+    # naomi.orderer / naomi.referee / naomi.grammar / naomi.mind: checkpoint and result-dict keys
+    'naomi_mind',
     # naomi.orderer / naomi.referee / naomi.grammar: result-dict keys, batch keys, grammar JSON schema keys
     'accept', 'after', 'all', 'anchor', 'attested_count', 'attested_count_pos_only', 'attested_reason', 'before', 'by_band', 'changed', 'classes', 'columns', 'connections', 'decoded_equals_original_order', 'decoded_text', 'dep', 'dep_classes', 'dep_pos', 'dep_token', 'exact_order', 'from', 'grammar_reason', 'grammars', 'head', 'head_classes', 'head_pos', 'head_token', 'heads', 'heads_fully_right', 'infos', 'kendall_distance', 'kept_same_head', 'kept_same_head_and_relation', 'licensed_attested', 'licensed_grammar', 'links', 'min_count', 'n_links', 'n_unattested', 'n_unlicensed_grammar', 'naomi_encoder', 'naomi_orderer', 'no_punctuation', 'order', 'order_kendall_distance', 'overall', 'pa', 'pairwise_acc', 'parser_agreement', 'parser_head', 'parser_links', 'parser_rel', 'pattern', 'pb', 'ph', 'proposal_head', 'proposal_rel', 'proposal_root', 'quantum_parser', 'reason', 'reasons', 'result', 'roundtrip', 'row', 'rows', 'rulesets', 'shape', 'share_kept', 'share_kept_head_only', 'side', 'subcategories', 'sv', 'to', 'with_final_punctuation',
     # naomi.treebank: conversion-table schema keys (the table is data, these are only its field names), result counters,

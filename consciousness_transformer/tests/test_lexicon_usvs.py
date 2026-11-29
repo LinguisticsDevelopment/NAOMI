@@ -34,7 +34,7 @@ def _sig(u, word, pos=None, lang="en"):
 
 
 def test_usvs2_schema_and_block_a_axes(ext, base):
-    assert base.version == SCHEMA_VERSION == "usvs-2"
+    assert base.version == SCHEMA_VERSION == "usvs-3"
     assert ext.version == SCHEMA_VERSION
     assert ext.axes == base.axes
     assert ext.fingerprint == base.fingerprint
